@@ -7,7 +7,34 @@ import { api, money, storage } from './api'
 import './App.css'
 
 const CASE_KEY = 'paypilot.case'
-let paypalReturnHandled = false
+// Handled once per page load and shared by every effect run, so React's
+// development double-mount cannot capture twice or lose the result message.
+let paypalReturn = null
+
+function handlePaypalReturn() {
+  if (paypalReturn) return paypalReturn
+  const params = new URLSearchParams(window.location.search)
+  const path = window.location.pathname
+  const token = params.get('token')
+  const transactionId = params.get('transaction_id')
+
+  if (path.endsWith('/payment/success') && token && transactionId) {
+    paypalReturn = api(`/payments/${transactionId}/capture`, {
+      method: 'POST', body: { order_id: token }
+    }).then(
+      result => ({ notice: `${result.message} Simulated vendor payment: no real money moved.` }),
+      err => ({ error: `Back from PayPal, but the payment needs attention: ${err.message}` })
+    ).finally(() => window.history.replaceState({}, '', '/'))
+  } else if (path.endsWith('/payment/cancel')) {
+    window.history.replaceState({}, '', '/')
+    paypalReturn = Promise.resolve({
+      notice: 'You cancelled on PayPal, so no money moved. Pay again whenever you are ready: PayPilot reuses the same order rather than creating a second one.'
+    })
+  } else {
+    paypalReturn = Promise.resolve(null)
+  }
+  return paypalReturn
+}
 
 const caseLabel = title => {
   const match = /\(([^)]+)\)\s*$/.exec(title || '')
@@ -85,30 +112,13 @@ export default function App() {
 
   useEffect(() => {
     let active = true
-    const params = new URLSearchParams(window.location.search)
-    const path = window.location.pathname
-    const token = params.get('token')
-    const transactionId = params.get('transaction_id')
-
     async function start() {
+      setBusy('load')
       try {
-        if (!paypalReturnHandled && path.endsWith('/payment/success') && token && transactionId) {
-          paypalReturnHandled = true
-          setBusy('capture')
-          try {
-            const result = await api(`/payments/${transactionId}/capture`, {
-              method: 'POST', body: { order_id: token }
-            })
-            if (active) setNotice(`${result.message} Simulated vendor payment: no real money moved.`)
-          } catch (err) {
-            if (active) setError(`Back from PayPal, but the payment needs attention: ${err.message}`)
-          }
-          window.history.replaceState({}, '', '/')
-        } else if (!paypalReturnHandled && path.endsWith('/payment/cancel')) {
-          paypalReturnHandled = true
-          setNotice('You cancelled on PayPal, so no money moved. Pay again whenever you are ready: PayPilot reuses the same order rather than creating a second one.')
-          window.history.replaceState({}, '', '/')
-        }
+        const outcome = await handlePaypalReturn()
+        if (!active) return
+        if (outcome?.notice) setNotice(outcome.notice)
+        if (outcome?.error) setError(outcome.error)
         await load(selectedId)
       } catch (err) {
         if (active) setError(err.message)
@@ -184,13 +194,35 @@ export default function App() {
   }
 
   async function pay() {
-    const result = await run('pay', () => api(`/procurements/${view.procurement.id}/payment/create`, {
-      method: 'POST', body: { transaction_id: tx.id }
-    }))
-    if (result?.approval_url) {
-      storage.set(CASE_KEY, String(view.procurement.id))
-      window.location.href = result.approval_url
+    setBusy('pay')
+    setError('')
+    setNotice('')
+    try {
+      const result = await api(`/procurements/${view.procurement.id}/payment/create`, {
+        method: 'POST', body: { transaction_id: tx.id }
+      })
+      if (result.approval_url) {
+        storage.set(CASE_KEY, String(view.procurement.id))
+        window.location.href = result.approval_url
+        return
+      }
+    } catch (err) {
+      if (err.data?.next === 'capture') {
+        // Approved on PayPal but the return never reached us: finish it now.
+        try {
+          const captured = await api(`/payments/${tx.id}/capture`, {
+            method: 'POST', body: { order_id: err.data.paypal_order_id }
+          })
+          setNotice(`${captured.message} Simulated vendor payment: no real money moved.`)
+        } catch (captureErr) {
+          setError(captureErr.message)
+        }
+      } else {
+        setError(err.message)
+      }
     }
+    await load(selectedId).catch(err => setError(err.message))
+    setBusy('')
   }
 
   function resetDemo() {
@@ -380,7 +412,7 @@ export default function App() {
                     )}
                   </div>
                   {tx.status === 'COMPLETED' ? (
-                    <span className="paid"><CheckCircle2 size={18} aria-hidden /> Paid {money(tx.amount, currency)} · capture {tx.paypal_capture_id}</span>
+                    <span className="paid-note"><CheckCircle2 size={18} aria-hidden /> Paid {money(tx.amount, currency)} · capture {tx.paypal_capture_id}</span>
                   ) : (
                     <button className="button primary" onClick={pay} disabled={!!busy || !view.checkout.allowed}>
                       {busy === 'pay' ? <Loader2 className="spin" size={16} /> : <CreditCard size={16} aria-hidden />}
