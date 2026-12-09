@@ -51,7 +51,14 @@ def build_quote(data):
         ):
             raise ValueError("Delivery days must be between 0 and 3650.")
 
+    reference = data.get("reference")
+    if reference is not None:
+        reference = str(reference).strip() or None
+        if reference and len(reference) > 50:
+            raise ValueError("Quote reference is too long.")
+
     return SupplierQuote(
+        reference=reference,
         supplier_name=supplier,
         item_description=description,
         unit_price=unit_price,
@@ -202,6 +209,13 @@ def add_supplier_quote(procurement_id):
     methods=["POST"]
 )
 def analyze_procurement_request(procurement_id):
+    """Rank quotes with the rule-based engine; add a Gemini explanation if
+    one is configured. The analysis succeeds without Gemini."""
+    import logging
+    import os
+
+    from app.services.procurement_intelligence import analyze_procurement
+
     procurement = db.session.get(ProcurementRequest, procurement_id)
 
     if procurement is None:
@@ -211,64 +225,66 @@ def analyze_procurement_request(procurement_id):
         }), 404
 
     try:
-        from app.services.procurement_intelligence import analyze_procurement
-        from app.services.gemini_agent import generate_procurement_insights
-
-        # First calculate objective supplier rankings.
         analysis = analyze_procurement(procurement)
-
-        # Then use Gemini to explain the actual results.
-        insights = generate_procurement_insights(
-            procurement,
-            analysis
-        )
-
     except ValueError as error:
         return jsonify({
             "success": False,
             "error": str(error)
         }), 400
 
-    except Exception:
-        import logging
-        logging.exception("Gemini procurement analysis failed")
-        return jsonify({
-            "success": False,
-            "error": "AI analysis failed. Check server logs."
-        }), 502
+    insights = None
+    ai_status = "not_configured"
+
+    if os.getenv("GEMINI_API_KEY"):
+        try:
+            from app.services.gemini_agent import generate_procurement_insights
+            insights = generate_procurement_insights(procurement, analysis)
+            ai_status = "ok"
+        except Exception:
+            logging.exception("Gemini explanation failed; using rule-based result only")
+            ai_status = "failed"
 
     try:
         record = AIAnalysis(
             procurement_id=procurement.id,
-            provider=insights["provider"],
-            model=insights["model"],
-            summary=insights["report"],
+            provider=insights["provider"] if insights else "paypilot_rules_engine",
+            model=insights["model"] if insights else "procurement-scoring-v1",
+            summary=(
+                insights["report"] if insights
+                else "Rule-based supplier ranking from the submitted quotations."
+            ),
             analysis_json={
                 "deterministic_analysis": analysis,
-                "ai_report": insights["report"]
+                "ai_report": insights["report"] if insights else None,
+                "ai_status": ai_status,
             }
         )
+
+        if procurement.status in ("DRAFT", "ANALYZED"):
+            procurement.status = "ANALYZED"
 
         db.session.add(record)
         db.session.commit()
 
         return jsonify({
             "success": True,
-            "message": "AI procurement analysis completed.",
+            "message": "Procurement analysis completed.",
             "analysis_id": record.id,
+            "status": procurement.status,
             "deterministic_analysis": analysis,
+            "ai_status": ai_status,
             "ai_insights": {
                 "provider": insights["provider"],
                 "model": insights["model"],
                 "report": insights["report"],
                 "finish_reason": insights.get("finish_reason"),
                 "token_usage": insights.get("token_usage")
-            }
+            } if insights else None
         }), 200
 
     except Exception:
         db.session.rollback()
         return jsonify({
             "success": False,
-            "error": "Unable to save AI analysis."
+            "error": "Unable to save analysis."
         }), 500

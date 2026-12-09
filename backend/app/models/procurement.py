@@ -73,6 +73,10 @@ class SupplierQuote(db.Model):
     delivery_days = db.Column(db.Integer, nullable=True)
     source_url = db.Column(db.String(500), nullable=True)
 
+    # The vendor's own quote number, e.g. "Q-2041". Invoices are checked
+    # against the reference that was approved.
+    reference = db.Column(db.String(50), nullable=True)
+
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=utc_now,
@@ -89,7 +93,8 @@ class SupplierQuote(db.Model):
             "quantity": self.quantity,
             "total_price": str(self.total_price),
             "delivery_days": self.delivery_days,
-            "source_url": self.source_url
+            "source_url": self.source_url,
+            "reference": self.reference
         }
 
 
@@ -161,6 +166,13 @@ class PaymentTransaction(db.Model):
     )
 
     raw_response = db.Column(db.JSON, nullable=True)
+
+    # Checkout idempotency: one PayPal-Request-Id per checkout attempt, saved
+    # before PayPal is called so a timeout or a second click reuses it.
+    checkout_request_id = db.Column(db.String(64), nullable=True)
+    # Naive UTC; compared in SQL to decide whether an attempt is still running.
+    checkout_started_at = db.Column(db.DateTime, nullable=True)
+    paypal_approval_url = db.Column(db.String(500), nullable=True)
 
     created_at = db.Column(
         db.DateTime(timezone=True),

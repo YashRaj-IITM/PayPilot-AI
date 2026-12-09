@@ -1,18 +1,4 @@
-from app import create_app, db
-
-
-def test_health_endpoint():
-    app = create_app()
-    app.config.update(
-        TESTING=True,
-        SQLALCHEMY_DATABASE_URI="sqlite://",
-    )
-
-    with app.app_context():
-        db.drop_all()
-        db.create_all()
-
-    client = app.test_client()
+def test_health_endpoint(client):
     response = client.get("/api/health")
 
     assert response.status_code == 200
@@ -22,3 +8,8 @@ def test_health_endpoint():
         "status": "operational",
         "version": "1.0.0",
     }
+
+
+def test_only_one_analyze_route(app):
+    rules = [r for r in app.url_map.iter_rules() if r.rule.endswith("/analyze")]
+    assert [r.endpoint for r in rules] == ["procurement.analyze_procurement_request"]

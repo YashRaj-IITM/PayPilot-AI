@@ -1,32 +1,71 @@
 from flask import Flask
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import inspect, text
 
 from config import Config
 
 db = SQLAlchemy()
 
 
-def create_app():
+def _add_missing_nullable_columns():
+    """Add new nullable columns to existing SQLite tables.
+
+    db.create_all() creates missing tables but never alters existing ones, so
+    a database made by the November version would fail on the new columns.
+    """
+    engine = db.engine
+    if engine.dialect.name != "sqlite":
+        return
+
+    inspector = inspect(engine)
+    for table in db.metadata.sorted_tables:
+        if not inspector.has_table(table.name):
+            continue
+        existing = {column["name"] for column in inspector.get_columns(table.name)}
+        for column in table.columns:
+            if column.name in existing or not column.nullable:
+                continue
+            column_type = column.type.compile(dialect=engine.dialect)
+            with engine.begin() as connection:
+                connection.execute(text(
+                    f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {column_type}'
+                ))
+
+
+def create_app(test_config=None):
     app = Flask(__name__)
     app.config.from_object(Config)
 
-    CORS(app, origins=["http://localhost:5173"])
+    # Overrides must be applied before db.init_app(): Flask-SQLAlchemy binds
+    # the engine there, so changing the URI afterwards has no effect.
+    if test_config:
+        app.config.update(test_config)
+
+    CORS(app, origins=app.config["CORS_ORIGINS"])
 
     db.init_app(app)
 
-    from app import models
+    from app import models  # noqa: F401
     from app.routes.health import health_bp
     from app.routes.procurement import procurement_bp
     from app.routes.payments import payments_bp
-    from app.routes.analysis import analysis_bp
+    from app.routes.invoices import invoices_bp
 
     app.register_blueprint(health_bp, url_prefix="/api")
     app.register_blueprint(procurement_bp, url_prefix="/api")
     app.register_blueprint(payments_bp, url_prefix="/api")
-    app.register_blueprint(analysis_bp, url_prefix="/api")
+    app.register_blueprint(invoices_bp, url_prefix="/api")
 
     with app.app_context():
         db.create_all()
+        _add_missing_nullable_columns()
+
+        if app.config.get("DEMO_MODE") and not app.config.get("TESTING"):
+            from app.services.demo_seed import seed_if_empty
+            seed_if_empty()
+
+    from app.services.demo_seed import register_cli
+    register_cli(app)
 
     return app

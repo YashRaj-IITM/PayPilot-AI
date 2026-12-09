@@ -6,15 +6,36 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(PROJECT_ROOT / ".env")
 
 
+def _env_flag(name, default="false"):
+    return os.getenv(name, default).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _env_list(name, default):
+    raw = os.getenv(name, default)
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
 class Config:
     SECRET_KEY = os.getenv(
         "SECRET_KEY",
         "development-only-key-change-before-deployment"
     )
 
-    SQLALCHEMY_DATABASE_URI = "sqlite:///paypilot.db"
+    # Relative SQLite paths live in backend/instance/. Override with
+    # DATABASE_URL (for example a fresh file for a demo or a hosted database).
+    SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL", "sqlite:///paypilot.db")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
-    PAYPAL_BASE_URL = "https://api-m.sandbox.paypal.com"
-    PAYPAL_CLIENT_ID = os.getenv("PAYPAL_CLIENT_ID")
-    PAYPAL_CLIENT_SECRET = os.getenv("PAYPAL_CLIENT_SECRET")
+    # Browser origins allowed to call the API (comma-separated).
+    CORS_ORIGINS = _env_list(
+        "FRONTEND_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173",
+    )
+
+    # Demo mode seeds three synthetic invoice cases and enables the
+    # "Reset demo" endpoint. Never enable it on a database with real data.
+    DEMO_MODE = _env_flag("PAYPILOT_DEMO_MODE")
+
+    # How long a checkout attempt counts as "in progress" before a retry may
+    # ask PayPal again with the same request ID (PayPal timeout is 30 s).
+    CHECKOUT_PENDING_SECONDS = int(os.getenv("CHECKOUT_PENDING_SECONDS", "45"))

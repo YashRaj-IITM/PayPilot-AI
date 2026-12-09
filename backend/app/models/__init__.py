@@ -4,10 +4,18 @@ from app.models.procurement import (
     AIAnalysis,
     PaymentTransaction
 )
+from app.models.payment_safety import (
+    ApprovalRecord,
+    Invoice,
+    DecisionEvent
+)
 
 __all__ = [
     "ProcurementRequest",
     "SupplierQuote",
     "AIAnalysis",
-    "PaymentTransaction"
+    "PaymentTransaction",
+    "ApprovalRecord",
+    "Invoice",
+    "DecisionEvent"
 ]

@@ -7,7 +7,19 @@ from urllib.error import HTTPError, URLError
 
 
 class PayPalError(Exception):
-    """Raised when a PayPal API operation fails."""
+    """Raised when a PayPal API operation fails with a definite answer."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
+
+
+class PayPalUnknownOutcome(PayPalError):
+    """PayPal did not give a definite answer (timeout, network error, 5xx).
+
+    The request may or may not have taken effect, so callers must not assume
+    that no order exists.
+    """
 
 
 def _base_url():
@@ -52,15 +64,16 @@ def _request(method, path, payload=None, access_token=None,
 
     except HTTPError as error:
         details = error.read().decode("utf-8", errors="replace")
-        raise PayPalError(
-            f"PayPal API returned HTTP {error.code}: {details[:1000]}"
-        ) from error
+        message = f"PayPal API returned HTTP {error.code}: {details[:1000]}"
+        if error.code >= 500:
+            raise PayPalUnknownOutcome(message, status=error.code) from error
+        raise PayPalError(message, status=error.code) from error
 
-    except (URLError, TimeoutError) as error:
-        raise PayPalError(f"Unable to connect to PayPal: {error}") from error
+    except (URLError, TimeoutError, OSError) as error:
+        raise PayPalUnknownOutcome(f"Unable to reach PayPal: {error}") from error
 
     except json.JSONDecodeError as error:
-        raise PayPalError("PayPal returned an invalid response.") from error
+        raise PayPalUnknownOutcome("PayPal returned an unreadable response.") from error
 
 
 def get_access_token():
@@ -72,12 +85,6 @@ def get_access_token():
 
     credentials = f"{client_id}:{client_secret}".encode("utf-8")
     encoded_credentials = base64.b64encode(credentials).decode("ascii")
-
-    response = _request(
-        "POST",
-        "/v1/oauth2/token",
-        form_data="grant_type=client_credentials",
-    ) if False else None
 
     # OAuth uses HTTP Basic authentication.
     url = _base_url() + "/v1/oauth2/token"
@@ -106,15 +113,25 @@ def get_access_token():
 
     except HTTPError as error:
         details = error.read().decode("utf-8", errors="replace")
-        raise PayPalError(
-            f"PayPal authentication failed (HTTP {error.code}): {details[:500]}"
+        message = f"PayPal authentication failed (HTTP {error.code}): {details[:500]}"
+        if error.code >= 500:
+            raise PayPalUnknownOutcome(message, status=error.code) from error
+        raise PayPalError(message, status=error.code) from error
+
+    except (URLError, TimeoutError, OSError) as error:
+        raise PayPalUnknownOutcome(
+            f"PayPal authentication connection failed: {error}"
         ) from error
 
-    except (URLError, TimeoutError) as error:
-        raise PayPalError(f"PayPal authentication connection failed: {error}") from error
 
+def create_order(amount, currency, description, procurement_id,
+                 transaction_id=None, request_id=None):
+    """Create a PayPal order.
 
-def create_order(amount, currency, description, procurement_id, transaction_id=None):
+    request_id is sent as PayPal-Request-Id. Pass the same value when retrying
+    the same checkout attempt so PayPal returns the existing order instead of
+    creating a second one. A fresh ID is used only when none is given.
+    """
     token = get_access_token()
 
     return_url = os.getenv(
@@ -158,7 +175,21 @@ def create_order(amount, currency, description, procurement_id, transaction_id=N
         "/v2/checkout/orders",
         payload=payload,
         access_token=token,
-        request_id=str(uuid.uuid4()),
+        request_id=request_id or str(uuid.uuid4()),
+    )
+
+
+def get_order(order_id):
+    """Look up an existing order, e.g. before deciding whether to retry."""
+    if not order_id or len(order_id) > 100:
+        raise PayPalError("Invalid PayPal order ID.")
+
+    token = get_access_token()
+
+    return _request(
+        "GET",
+        f"/v2/checkout/orders/{order_id}",
+        access_token=token,
     )
 
 

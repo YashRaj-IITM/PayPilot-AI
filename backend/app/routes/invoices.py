@@ -1,0 +1,94 @@
+from flask import Blueprint, current_app, jsonify, request
+
+from app import db
+from app.models.procurement import ProcurementRequest, PaymentTransaction
+from app.services.payment_workflow import (
+    WorkflowError,
+    approve_revision,
+    case_summary,
+    case_view,
+    receive_invoice,
+)
+
+invoices_bp = Blueprint("invoices", __name__)
+
+
+def _error(message, status, **extra):
+    return jsonify({"success": False, "error": message, **extra}), status
+
+
+@invoices_bp.route("/cases", methods=["GET"])
+def list_cases():
+    records = ProcurementRequest.query.order_by(ProcurementRequest.id.asc()).all()
+    return jsonify({
+        "success": True,
+        "demo_mode": bool(current_app.config.get("DEMO_MODE")),
+        "cases": [case_summary(item) for item in records],
+    }), 200
+
+
+@invoices_bp.route("/procurements/<int:procurement_id>/review", methods=["GET"])
+def review(procurement_id):
+    procurement = db.session.get(ProcurementRequest, procurement_id)
+    if procurement is None:
+        return _error("Procurement request not found.", 404)
+    return jsonify({"success": True, **case_view(procurement)}), 200
+
+
+@invoices_bp.route("/payments/<int:transaction_id>/invoices", methods=["POST"])
+def add_invoice(transaction_id):
+    transaction = db.session.get(PaymentTransaction, transaction_id)
+    if transaction is None:
+        return _error("Payment transaction not found.", 404)
+
+    data = request.get_json(silent=True)
+    try:
+        invoice, check = receive_invoice(
+            transaction, data if data is not None else {},
+            entered_by=(data or {}).get("entered_by") if isinstance(data, dict) else None,
+        )
+    except WorkflowError as error:
+        db.session.rollback()
+        return _error(str(error), error.status)
+
+    return jsonify({
+        "success": True,
+        "invoice": invoice.to_dict(),
+        "check": check,
+    }), 201
+
+
+@invoices_bp.route("/payments/<int:transaction_id>/revisions", methods=["POST"])
+def add_revision(transaction_id):
+    transaction = db.session.get(PaymentTransaction, transaction_id)
+    if transaction is None:
+        return _error("Payment transaction not found.", 404)
+
+    data = request.get_json(silent=True) or {}
+    invoice_id = data.get("invoice_id")
+    if isinstance(invoice_id, bool) or not isinstance(invoice_id, int):
+        return _error("A valid invoice_id is required.", 400)
+
+    try:
+        revision = approve_revision(
+            transaction,
+            invoice_id,
+            data.get("approved_by"),
+            data.get("reason"),
+            data.get("amount"),
+        )
+    except WorkflowError as error:
+        db.session.rollback()
+        return _error(str(error), error.status)
+
+    return jsonify({"success": True, "approval": revision.to_dict()}), 201
+
+
+@invoices_bp.route("/demo/reset", methods=["POST"])
+def reset_demo():
+    if not current_app.config.get("DEMO_MODE"):
+        return _error("Demo mode is off.", 404)
+
+    from app.services.demo_seed import reset_and_seed
+    case_ids = reset_and_seed()
+    return jsonify({"success": True, "case_ids": case_ids}), 200
