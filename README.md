@@ -1,233 +1,150 @@
-# PayPilot AI
+# PayPilot
 
-### AI-Powered Procurement Intelligence and Payment Platform
+### Check the invoice before you pay
 
-PayPilot AI is an intelligent procurement platform that helps businesses evaluate supplier quotations, compare price and quality, identify procurement risks, and make informed purchasing decisions.
+**Who it helps:** a student-club treasurer (or anyone in a small organisation) who
+approves a vendor's quote and later receives the invoice.
 
-It combines Google Gemini-powered analysis, deterministic supplier scoring, human approval controls, and PayPal Sandbox payment integration in one dashboard.
+**The risk:** the invoice asks for more than was approved, points to a different
+quote, or leaves out the total. If the amount is still within budget, a
+budget check alone lets it through.
 
-## The Problem
+**What PayPilot does:** it compares the invoice with what you approved, shows
+exactly what changed, and holds payment on the server until the invoice matches,
+or until a person explicitly approves the change. Every check and decision is
+recorded in a plain-language history.
 
-Businesses often evaluate supplier quotations manually. Comparing prices, delivery timelines, specifications, and procurement risks can be time-consuming and inconsistent.
+> Example: the club budgeted **$600** for posters and approved a **$480** quote.
+> The printer's invoice asks for **$540**. That is within budget, but it is $60
+> more than anyone approved, so PayPilot holds checkout and creates no payment
+> order. The printer sends a corrected $480 invoice, and checkout opens.
 
-PayPilot AI simplifies this process by combining structured supplier evaluation with AI-generated explanations and controlled payment workflows.
+## Try the demo
 
-## Key Features
+With demo mode on, the app opens on three fictional cases:
 
-- Procurement request creation and budget management.
-- Supplier quotation management.
-- Weighted supplier evaluation and ranking.
-- Google Gemini-powered procurement reports.
-- Supplier comparison and price-quality trade-offs.
-- Budget utilization and risk assessment.
-- Human approval before payment.
-- PayPal Sandbox order creation and capture.
-- Payment transaction history and status tracking.
-
-## Technology Stack
-
-### Frontend
-- React
-- Vite
-- JavaScript
-- CSS
-- Lucide React
-- React Markdown
-
-### Backend
-- Python
-- Flask
-- Flask-SQLAlchemy
-- SQLite
-- REST APIs
-
-### Artificial Intelligence
-- Google Gemini API
-- Gemini model: gemini-3.6-flash
-
-### Payments
-- PayPal REST API
-- PayPal Sandbox
-
-## How It Works
-
-1. Create a procurement request with a description and approved budget.
-2. Add supplier quotations containing price, specifications, quantity, and delivery information.
-3. PayPilot AI evaluates the quotations using a weighted scoring model.
-4. Gemini generates an explainable procurement decision report.
-5. A human procurement manager reviews the recommendation and approves a supplier.
-6. The application creates a PayPal Sandbox order.
-7. The payment is completed through the Sandbox checkout flow.
-8. PayPilot AI verifies the PayPal response and records the transaction status.
-
-## Supplier Evaluation
-
-The current scoring configuration uses:
-
-| Evaluation factor | Weight |
-|---|---:|
-| Price | 45% |
-| Specifications | 35% |
-| Delivery time | 20% |
-
-The AI report explains supplier rankings, trade-offs, budget impact, and procurement risks.
-
-AI recommendations are advisory. They do not independently authorize purchases or payments.
-
-## AI Decision Report
-
-The Gemini-generated report contains eight sections:
-
-1. Executive Summary
-2. Supplier Ranking
-3. Supplier Comparison
-4. Price and Quality Trade-offs
-5. Procurement Risk Assessment
-6. Budget Impact
-7. Final Recommendation
-8. Human Approval and Payment Controls
-
-The application also captures Gemini completion information and token usage for analysis verification.
-
-## Payment and Human Approval Controls
-
-PayPilot AI separates AI recommendations from financial authorization.
-
-- A human must explicitly approve a supplier quotation.
-- Payment creation requires an approved procurement transaction.
-- The backend verifies the stored PayPal order ID.
-- The capture response is checked for completed status.
-- The captured amount and currency are validated.
-- Completed transactions are recorded in the application.
-
-**Important:** The current integration uses PayPal Sandbox. It demonstrates Sandbox checkout and capture, not real-money supplier payouts. Production deployment would require additional authentication, authorization, security controls, and payment integration work.
-
-## Project Structure
-
-    PayPilot-AI/
-    ├── backend/
-    │   ├── app/
-    │   │   ├── models/
-    │   │   ├── routes/
-    │   │   └── services/
-    │   ├── config.py
-    │   ├── requirements.txt
-    │   └── run.py
-    ├── frontend/
-    │   ├── public/
-    │   ├── src/
-    │   ├── package.json
-    │   └── vite.config.js
-    ├── docs/
-    ├── .env.example
-    ├── .gitignore
-    └── README.md
-
-## Setup Instructions
-
-### Prerequisites
-
-- Python 3
-- Node.js and npm
-- Google Gemini API key
-- PayPal Sandbox developer credentials
-
-### 1. Clone the repository
-
-    git clone https://github.com/YashRaj-IITM/PayPilot-AI.git
-    cd PayPilot-AI
-
-### 2. Configure environment variables
-
-    cp .env.example .env
-
-Edit `.env` locally and provide your credentials:
-
-    SECRET_KEY=your-secret-key
-    PAYPAL_MODE=sandbox
-    PAYPAL_CLIENT_ID=your-paypal-sandbox-client-id
-    PAYPAL_CLIENT_SECRET=your-paypal-sandbox-secret
-    GEMINI_API_KEY=your-gemini-api-key
-    GEMINI_MODEL=gemini-3.6-flash
-
-Never commit `.env` or share API credentials publicly.
-
-### 3. Install backend dependencies
-
-    python3 -m venv .venv
-    source .venv/bin/activate
-    pip install -r backend/requirements.txt
-
-### 4. Start the backend
-
-    cd backend
-    python run.py
-
-Backend address:
-
-    http://127.0.0.1:5000
-
-Health endpoint:
-
-    http://127.0.0.1:5000/api/health
-
-### 5. Install frontend dependencies
-
-Open another terminal:
-
-    cd PayPilot-AI/frontend
-    npm ci
-
-### 6. Start the frontend
-
-    npm run dev
-
-Frontend address:
-
-    http://localhost:5173
-
-## Environment Variables
-
-| Variable | Purpose |
+| Case | What you see |
 |---|---|
-| SECRET_KEY | Flask application secret |
-| PAYPAL_MODE | PayPal environment; use sandbox for testing |
-| PAYPAL_CLIENT_ID | PayPal Sandbox client ID |
-| PAYPAL_CLIENT_SECRET | PayPal Sandbox client secret |
-| GEMINI_API_KEY | Google Gemini API key |
-| GEMINI_MODEL | Gemini model identifier |
+| Amount changed | $540 invoice for a $480 approval: held, with the $60 difference highlighted. Fix it with a corrected invoice or by approving the new amount. |
+| Matching invoice | Checkout is available. |
+| Total missing | Held until the vendor sends an invoice that states its total. |
 
-Refer to `.env.example` for the configuration template.
+**Reset demo** restores all three cases.
 
-## Testing
+## What it checks, and what it can't
 
-Backend:
+PayPilot checks three fields exactly, with no AI and no scoring:
 
-    cd backend
-    python -m pytest -q
+- the **total**
+- the **currency**
+- the **quote reference**
 
-Frontend:
+Any difference or missing field holds checkout. There are two ways to resolve a hold:
 
-    cd frontend
-    npm ci
-    npm run build
+- **Corrected invoice:** enter the vendor's new invoice. It is checked again from scratch.
+- **Approve the new amount:** this only works when the total is the only difference, and the new total is within budget. You type the new total exactly, plus your name and a reason. The original approval stays on record next to the change.
 
-Run the application locally and test the complete procurement and Sandbox checkout workflow.
+Checkout is also safe to retry. A double click, a timeout, or cancelling on PayPal and paying again never creates a second payment order:
 
-## Security and Limitations
+- Each checkout attempt has one PayPal request ID, saved before PayPal is called.
+- An existing order is looked up and reused.
+- If PayPal's answer is unknown, checkout stays pending instead of starting over.
 
-- Never commit API keys, passwords, or `.env` files.
-- Use Sandbox credentials for development and demonstrations.
-- AI-generated supplier information must be independently verified.
-- Supplier specifications, warranties, and credentials are only as reliable as the supplied quotation data.
-- Human approval is required before payment.
-- The current application is a hackathon prototype, not a production financial system.
-- Production deployment requires authentication, role-based authorization, secure session management, CSRF protection, monitoring, and additional payment safeguards.
+**Limitations**
 
-## Project Vision
+- A matching invoice can still come from a dishonest vendor. PayPilot catches discrepancies; it does not detect fraud.
+- There is no login, so approver names are typed, not verified.
+- Payments are **simulated vendor payments** in PayPal Sandbox. The money goes to PayPilot's Sandbox merchant account, not to the vendor.
+- It supports USD only.
 
-PayPilot AI aims to make business procurement more transparent, explainable, and efficient by combining AI-assisted decision intelligence with human-controlled payment execution.
+## Run it locally
 
----
+Requirements: Python 3.11+ and Node.js 20.19+ (or 22.12+).
 
-**Built for the PayPal AI Hackathon — Build What's Next with PayPal and AI.**
+```bash
+cp .env.example .env              # demo mode is on in the example
+
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r backend/requirements.txt
+cd backend && python run.py       # http://127.0.0.1:5000
+
+# in a second terminal
+cd frontend && npm ci && npm run dev   # open http://localhost:5173
+```
+
+The invoice check and the hold work without any API keys. To go through
+PayPal Sandbox checkout, add your **Sandbox** client ID and secret to `.env`
+and pay with a Sandbox buyer account. Gemini is optional: it only explains the
+supplier ranking and plays no part in payment decisions.
+
+## Tests
+
+```bash
+cd backend && python -m pytest -v
+```
+
+Every test uses its own temporary database. Test files are labelled by what they exercise:
+
+- `*_mocked_paypal.py` replaces PayPal with an in-process fake. These tests cover:
+  - a matching invoice
+  - a mismatch, which makes zero payment-order calls
+  - a missing total
+  - a corrected invoice
+  - an approved increase
+  - a retry after cancel
+  - a double click
+  - timeouts
+- `test_paypal_sandbox_live.py` calls the **real PayPal Sandbox**. It is opt-in:
+
+  ```bash
+  RUN_PAYPAL_SANDBOX_TESTS=1 python -m pytest -m sandbox_live -v
+  ```
+
+## Deploying (optional)
+
+- **Frontend:** build with `VITE_API_URL=https://<your-api>/api npm run build`. Your host must serve `index.html` for `/payment/success` and `/payment/cancel`.
+- **Backend:** run `gunicorn -w 1 run:app` (one worker, because SQLite and the demo seed expect a single process), and set these variables:
+  - `FRONTEND_ORIGINS=https://<your-site>`
+  - `PAYPAL_RETURN_URL=https://<your-site>/payment/success`
+  - `PAYPAL_CANCEL_URL=https://<your-site>/payment/cancel`
+  - a strong `SECRET_KEY`
+- **Database:** SQLite on many hosts is reset on restart, which is fine for the demo. Only enable `PAYPILOT_DEMO_MODE` where the database holds demo data, because **Reset demo** erases it.
+
+## What was built when
+
+**Before SafeSpace Hacks: November 2026, for the PayPal AI Hackathon.**
+This version had:
+
+- procurement requests and supplier quotes
+- rule-based supplier ranking with an optional Gemini report
+- human approval with a budget check
+- PayPal Sandbox order creation and capture, with order-ID and amount verification
+
+The first commit in this repository is that version, exactly as it was.
+
+**For SafeSpace Hacks: 9 December 2026.**
+This round added:
+
+- the invoice-versus-approval check and the server-side payment hold
+- corrected invoices and explicitly approved revisions
+- the decision history
+- safe checkout retries
+- the invoice review screen, which replaces the dashboard
+- the demo cases
+- tests that use an isolated database (the old test erased the development database)
+- analysis that works without Gemini (the old analysis route never enabled approval)
+
+The later commits contain these changes.
+
+## Credits
+
+- Flask, Flask-SQLAlchemy, Flask-CORS, SQLAlchemy
+- React, Vite, lucide-react
+- PayPal REST API (Sandbox)
+- Google Gemini (optional)
+- pytest and Playwright (testing)
+- AI assistance: Claude (Anthropic) helped audit the November code and design,
+  write and test the SafeSpace changes.
+
+All names, quotes and invoices in the demo are fictional.
