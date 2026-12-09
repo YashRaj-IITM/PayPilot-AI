@@ -66,11 +66,10 @@ def _now():
 
 
 def _client_hash():
+    # remote_addr is the socket peer, or (when TRUSTED_PROXY_COUNT > 0) the
+    # address ProxyFix took from the entries our own proxies appended.
+    # Forwarding headers are never parsed here.
     address = request.remote_addr or ""
-    if current_app.config.get("TRUST_PROXY_HEADERS"):
-        forwarded = request.headers.get("X-Forwarded-For", "")
-        if forwarded:
-            address = forwarded.split(",")[0].strip()
     key = str(current_app.config.get("SECRET_KEY", "")).encode()
     return hmac.new(key, address.encode(), hashlib.sha256).hexdigest()
 

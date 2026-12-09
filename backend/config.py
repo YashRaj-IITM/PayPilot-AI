@@ -42,8 +42,10 @@ class Config:
     DEMO_WORKSPACE_TTL_HOURS = int(os.getenv("DEMO_WORKSPACE_TTL_HOURS", "24"))
     DEMO_MAX_WORKSPACES = int(os.getenv("DEMO_MAX_WORKSPACES", "500"))
     DEMO_WORKSPACES_PER_IP_PER_HOUR = int(os.getenv("DEMO_WORKSPACES_PER_IP_PER_HOUR", "30"))
-    # Set to true only behind a proxy that sets X-Forwarded-For (e.g. Render).
-    TRUST_PROXY_HEADERS = _env_flag("TRUST_PROXY_HEADERS")
+    # Number of reverse proxies in front of the app that append to
+    # X-Forwarded-For. 0 (default) ignores forwarding headers entirely.
+    # Must match the real hosting chain; validated in create_app().
+    TRUSTED_PROXY_COUNT = os.getenv("TRUSTED_PROXY_COUNT", "0")
 
     # Request bodies are small JSON objects.
     MAX_CONTENT_LENGTH = 16 * 1024

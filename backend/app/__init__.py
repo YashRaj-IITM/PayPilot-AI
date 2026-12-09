@@ -1,6 +1,7 @@
 import os
 
 from flask import Flask, abort, send_from_directory
+from werkzeug.middleware.proxy_fix import ProxyFix
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import inspect, text
@@ -35,6 +36,21 @@ def _add_missing_nullable_columns():
                 ))
 
 
+MAX_TRUSTED_PROXIES = 5
+
+
+def _trusted_proxy_count(value):
+    """Validate TRUSTED_PROXY_COUNT: a whole number from 0 to 5."""
+    text = str(value).strip()
+    if isinstance(value, bool) or not text.isdigit():
+        raise ValueError(f"TRUSTED_PROXY_COUNT must be a whole number from 0 to "
+                         f"{MAX_TRUSTED_PROXIES}, not {value!r}.")
+    count = int(text)
+    if count > MAX_TRUSTED_PROXIES:
+        raise ValueError(f"TRUSTED_PROXY_COUNT must be at most {MAX_TRUSTED_PROXIES}.")
+    return count
+
+
 def create_app(test_config=None):
     app = Flask(__name__)
     app.config.from_object(Config)
@@ -45,6 +61,14 @@ def create_app(test_config=None):
         app.config.update(test_config)
 
     CORS(app, origins=app.config["CORS_ORIGINS"])
+
+    proxies = _trusted_proxy_count(app.config.get("TRUSTED_PROXY_COUNT", 0))
+    app.config["TRUSTED_PROXY_COUNT"] = proxies
+    if proxies:
+        # Trust only X-Forwarded-For, and only the entries our own proxies
+        # appended. Protocol, host, port and prefix headers stay untrusted.
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=proxies,
+                                x_proto=0, x_host=0, x_port=0, x_prefix=0)
 
     db.init_app(app)
 

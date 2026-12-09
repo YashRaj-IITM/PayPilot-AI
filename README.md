@@ -133,8 +133,13 @@ Then set these environment variables:
   visitors' network addresses for the demo rate limit (addresses are never
   stored); there are no Flask login sessions.
 - `PAYPILOT_DEMO_MODE=true`
-- `TRUST_PROXY_HEADERS=true` on Render or any host behind a proxy, so the rate
-  limit sees each visitor's address rather than the proxy's.
+- `TRUSTED_PROXY_COUNT`: how many reverse proxies in front of the app append
+  to `X-Forwarded-For` (default `0`, which ignores forwarding headers). Above
+  zero, Werkzeug's ProxyFix takes the client address from only the entries
+  those proxies appended; protocol, host, port and prefix headers stay
+  untrusted. The value must match the real hosting chain. **Render's chain has
+  not been confirmed**, so don't treat any value as secure until you've run
+  the check below.
 - Leave `GEMINI_API_KEY` unset. The analysis endpoint is switched off in demo
   mode anyway.
 - Sandbox keys and `PAYMENT_MODE=paypal_sandbox`, only if judges should go
@@ -150,6 +155,20 @@ Then set these environment variables:
 - Requests are limited to 16 KB, 30 invoices per approval and 300 history
   entries per case. Creating requests, adding quotes and the analysis are
   switched off in demo mode.
+
+**Checking the proxy count after deploying** (free tier; no logs, no
+diagnostics, no addresses shown). It uses the rate limit itself:
+
+1. Temporarily set `DEMO_WORKSPACES_PER_IP_PER_HOUR=3` and redeploy.
+2. **Spoofing check:** from one computer, run this four times:
+   `curl -s -o /dev/null -w "%{http_code}\n" -H "X-Forwarded-For: 192.0.2.$RANDOM" https://<your-app>/api/cases`.
+   The fourth must print `429`. If all four print `200`, the count is too high
+   (it trusts entries a visitor can forge). Lower it.
+3. **Separation check:** open the demo in four private windows on a phone using
+   mobile data; the fourth should say too many sessions. Then open it on a
+   laptop on a different network: it must load. If the laptop is refused, every
+   visitor is sharing the proxy's address and the count is too low.
+4. Set `DEMO_WORKSPACES_PER_IP_PER_HOUR` back to `30` and redeploy.
 
 SQLite on free hosting is reset when the service restarts, which is fine for
 the demo: each visitor simply gets fresh cases. In demo mode, visitors only

@@ -24,12 +24,12 @@ Setup, environment variables, deployment and credits are in `README.md`.
   - a changed recipient cannot be approved past
 - Recipient check that fails closed: a quote needs a pay-to email to be approved, and an approval without a recorded recipient holds every invoice.
 - Stale-tab protection (a case version is required for invoice edits and revisions), a decision history, safe retries, and one completion event per capture even under concurrent returns.
-- Public demo limits: workspace expiry and cleanup, a global cap and a per-address creation limit, 16 KB requests, per-case limits, legacy creation endpoints off in demo mode.
+- Public demo limits: workspace expiry and cleanup, a global cap and a per-address creation limit (client address via ProxyFix and a validated `TRUSTED_PROXY_COUNT`, default 0; forwarding headers are never parsed directly), 16 KB requests, per-case limits, legacy creation endpoints off in demo mode.
 - Simulated checkout; responsive layout; light, dark and system themes.
 
 ## Tests
 
-`pip install -r backend/requirements-dev.txt`, then `cd backend && python -m pytest -v`: 88 pass, 2 skipped (the real-Sandbox tests, which are opt-in). Every test uses its own temporary database. `test_audit_remediation.py` covers the Claude Code CLI audit findings.
+`pip install -r backend/requirements-dev.txt`, then `cd backend && python -m pytest -v`: 99 pass, 2 skipped (the real-Sandbox tests, which are opt-in). Every test uses its own temporary database. `test_audit_remediation.py` covers the Claude Code CLI audit findings.
 
 ## Known limitations
 
@@ -40,6 +40,7 @@ Setup, environment variables, deployment and credits are in `README.md`.
 
 ## Not verified
 
+- The correct `TRUSTED_PROXY_COUNT` for Render. Local tests simulate proxies only; run the check in README.md after deploying.
 - Real PayPal Sandbox checkout, and whether PayPal returns the same order for a repeated request ID (run `tests/test_paypal_sandbox_live.py` with keys).
 - The Docker image build; no Docker daemon was available.
 - The Gemini explanation, which is optional and off the payment path.
