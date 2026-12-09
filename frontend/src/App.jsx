@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, money, storage } from './api'
+import { api, applyTheme, money, storage } from './api'
 
 const CASE_KEY = 'paypilot.case'
 const EMPTY_INVOICE = { invoice_number: '', quote_reference: '', currency: 'USD', amount: '', payee: '' }
@@ -104,7 +104,14 @@ export default function App() {
   const [notice, setNotice] = useState('')
   const [invoiceForm, setInvoiceForm] = useState(EMPTY_INVOICE)
   const [revealed, setRevealed] = useState({})
+  const [resolveMode, setResolveMode] = useState(null)
+  const [theme, setTheme] = useState(() => storage.local('paypilot.theme') || 'system')
   const [revisionForm, setRevisionForm] = useState({ amount: '', approved_by: '', reason: '' })
+
+  useEffect(() => {
+    applyTheme(theme)
+    storage.setLocal('paypilot.theme', theme)
+  }, [theme])
 
   const load = useCallback(async (id) => {
     const list = await api('/cases')
@@ -165,6 +172,7 @@ export default function App() {
   }
 
   function chooseCase(id) {
+    setResolveMode(null)
     setSelectedId(id)
     setError('')
     setNotice('')
@@ -181,6 +189,7 @@ export default function App() {
   const invoice = view?.latest_invoice
   const paid = tx?.status === 'COMPLETED'
   const canResolve = tx?.status === 'APPROVED' && check?.status !== 'MATCH'
+  const mode = !check ? 'invoice' : resolveMode
   const quote = view?.approved_quote
   const gateway = GATEWAY[paymentMode] || GATEWAY.simulated
   const version = view?.version
@@ -262,7 +271,22 @@ export default function App() {
   const invoicedAmount = invoice?.amount != null ? Number(invoice.amount) : null
   const budget = Number(view?.procurement?.budget_amount ?? 0)
   const difference = invoicedAmount != null ? invoicedAmount - approvedAmount : null
-  const showBar = difference != null && difference > 0 && invoicedAmount <= budget && budget > 0
+  // Budget bar, computed from the case: covered = invoiced and approved,
+  // extra = invoiced but not approved, unbilled = approved but not invoiced,
+  // unused = budget left after the larger of the two.
+  const bar = (() => {
+    if (!(budget > 0) || !approvedAmount) return null
+    const inv = invoicedAmount
+    const scale = Math.max(budget, approvedAmount, inv ?? 0)
+    const covered = inv == null ? approvedAmount : Math.min(approvedAmount, inv)
+    const extra = inv == null ? 0 : Math.max(0, inv - approvedAmount)
+    const unbilled = inv == null ? 0 : Math.max(0, approvedAmount - inv)
+    const unused = Math.max(0, budget - Math.max(approvedAmount, inv ?? 0))
+    const pct = v => `${(v / scale) * 100}%`
+    return { scale, covered, extra, unbilled, unused, pct, overBudget: (inv ?? 0) > budget,
+             budgetAt: pct(budget), missing: inv == null }
+  })()
+  const withinButUnapproved = difference != null && difference > 0 && invoicedAmount <= budget
   const simulated = paymentMode !== 'paypal_sandbox'
   const payLabel = amount => `Pay ${money(amount, currency)}${simulated ? ' (simulated)' : ' with PayPal Sandbox'}`
 
@@ -300,6 +324,14 @@ export default function App() {
         <p className="tagline">Checks every invoice against what you approved, before any money moves.</p>
         <div className="masthead-meta">
           <span>Fictional demo{simulated ? ', simulated payments' : ', PayPal Sandbox'}</span>
+          <label className="theme-select">
+            <span className="sr-only">Colour theme</span>
+            <select value={theme} onChange={e => setTheme(e.target.value)}>
+              <option value="system">System theme</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
           {demoMode && <button className="link-button" onClick={resetDemo} disabled={!!busy}>Reset my demo</button>}
         </div>
       </header>
@@ -357,32 +389,44 @@ export default function App() {
 
         {view && !intro && (
           <div className="layout">
-            <section className="signature panel" aria-labelledby="case-title">
+            <section className="summary panel" aria-labelledby="case-title">
               <p className="case-kicker" id="case-title">{caseLabel(view.procurement.title)}: {quote?.supplier_name}, invoice {invoice?.invoice_number || 'not received'}</p>
 
               <dl className="figures">
                 <div><dt>Approved</dt><dd>{money(approvedAmount, currency)}</dd></div>
-                <div className={amountField?.status !== 'match' ? 'flag' : ''}>
+                <div className={amountField && amountField.status !== 'match' ? 'flag' : ''}>
                   <dt>Invoiced</dt><dd>{invoicedAmount != null ? money(invoicedAmount, currency) : 'Not stated'}</dd>
                 </div>
                 <div className={difference ? 'flag' : ''}>
-                  <dt>Difference</dt>
+                  <dt>{difference > 0 ? 'Not approved' : 'Difference'}</dt>
                   <dd>{difference == null ? '—' : `${difference > 0 ? '+' : difference < 0 ? '−' : ''}${money(Math.abs(difference), currency)}`}</dd>
                 </div>
                 <div><dt>Budget</dt><dd>{money(budget, currency)}</dd></div>
               </dl>
 
-              {showBar && (
-                <figure className="budget-bar" aria-label={`Budget ${money(budget, currency)}: ${money(approvedAmount, currency)} approved, ${money(difference, currency)} invoiced but not approved, ${money(budget - invoicedAmount, currency)} unused.`}>
-                  <div className="bar" aria-hidden="true">
-                    <span className="seg approved" style={{ width: `${approvedAmount / budget * 100}%` }} />
-                    <span className="seg extra" style={{ width: `${difference / budget * 100}%` }} />
-                    <span className="seg spare" style={{ width: `${(budget - invoicedAmount) / budget * 100}%` }} />
+              {bar && (
+                <figure className="budget-bar">
+                  <div className="bar" role="img" aria-label={[
+                    `Budget ${money(budget, currency)}.`,
+                    `${money(bar.covered, currency)} ${bar.missing ? 'approved' : 'approved and invoiced'}.`,
+                    bar.extra ? `${money(bar.extra, currency)} invoiced but not approved.` : '',
+                    bar.unbilled ? `${money(bar.unbilled, currency)} approved but not invoiced.` : '',
+                    bar.missing ? 'Invoice total not stated.' : '',
+                    bar.overBudget ? 'The invoice is over budget.' : `${money(bar.unused, currency)} unused.`,
+                  ].filter(Boolean).join(' ')}>
+                    <span className="seg covered" style={{ width: bar.pct(bar.covered) }} />
+                    {bar.unbilled > 0 && <span className="seg unbilled" style={{ width: bar.pct(bar.unbilled) }} />}
+                    {bar.extra > 0 && <span className="seg extra" style={{ width: bar.pct(bar.extra) }} />}
+                    {bar.unused > 0 && <span className="seg spare" style={{ width: bar.pct(bar.unused) }} />}
+                    {bar.overBudget && <span className="budget-line" style={{ left: bar.budgetAt }} />}
                   </div>
-                  <figcaption className="bar-legend">
-                    <span><i className="key approved" />{money(approvedAmount, currency)} approved</span>
-                    <span><i className="key extra" />{money(difference, currency)} not approved</span>
-                    <span><i className="key spare" />{money(budget - invoicedAmount, currency)} unused budget</span>
+                  <figcaption className="bar-legend" aria-hidden="true">
+                    <span><i className="key covered" />{money(bar.covered, currency)} approved</span>
+                    {bar.extra > 0 && <span><i className="key extra" />{money(bar.extra, currency)} not approved</span>}
+                    {bar.unbilled > 0 && <span><i className="key unbilled" />{money(bar.unbilled, currency)} approved, not invoiced</span>}
+                    {bar.missing && <span><i className="key unknown" />Invoice total not stated</span>}
+                    {bar.unused > 0 && <span><i className="key spare" />{money(bar.unused, currency)} unused</span>}
+                    {bar.overBudget && <span><i className="key line" />Over the {money(budget, currency)} budget</span>}
                   </figcaption>
                 </figure>
               )}
@@ -397,9 +441,9 @@ export default function App() {
               {check && !paid && (
                 <div className={`verdict ${check.status === 'MATCH' ? 'ok' : 'hold'}`} role="status">
                   <p className="insight">
-                    {showBar ? 'Within budget does not mean approved.' : check.headline}
+                    {withinButUnapproved ? 'Within budget does not mean approved.' : check.headline}
                   </p>
-                  {showBar && <p className="insight-sub">{sentence(check.headline.replace(/^On hold: /, ''))}</p>}
+                  {withinButUnapproved && <p className="insight-sub">{sentence(check.headline.replace(/^On hold: /, ''))}</p>}
                   {check.next_action && <p className="verdict-next">{check.next_action}</p>}
                 </div>
               )}
@@ -409,26 +453,29 @@ export default function App() {
                   <p className="verdict-next">The amount confirmed at checkout matched your approval.</p>
                 </div>
               )}
+              {!check && <div className="verdict hold" role="status"><p className="insight">No invoice has arrived yet, so payment stays on hold.</p></div>}
+            </section>
 
-              {check && (
+            {check && (
+              <section className="fields-panel panel" aria-label="Every checked field">
                 <table className="compare">
                   <caption className="sr-only">Every checked field, approved compared with invoice</caption>
                   <thead>
-                    <tr><th scope="col">Checked field</th><th scope="col">You approved</th><th scope="col">Invoice says</th><th scope="col"><span className="sr-only">Result</span></th></tr>
+                    <tr><th scope="col">Checked field</th><th scope="col">You approved</th><th scope="col">Invoice says</th><th scope="col">Result</th></tr>
                   </thead>
                   <tbody>
                     {check.fields.map(field => (
                       <tr key={field.field} className={field.status !== 'match' ? 'flagged' : ''}>
                         <th scope="row">{field.label}</th>
-                        <td>{shown(field, field.approved, currency)}</td>
-                        <td className="invoiced">{shown(field, field.invoiced, currency)}</td>
-                        <td><FieldResult field={field} currency={currency} /></td>
+                        <td data-label="You approved">{shown(field, field.approved, currency)}</td>
+                        <td data-label="Invoice says" className="invoiced">{shown(field, field.invoiced, currency)}</td>
+                        <td className="result-cell"><FieldResult field={field} currency={currency} /></td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              )}
-            </section>
+              </section>
+            )}
 
             {tx && (
               <section className={`decision panel ${paid ? 'paid' : view.checkout.allowed ? 'ready' : 'hold'}`} aria-labelledby="decision-title">
@@ -445,8 +492,9 @@ export default function App() {
                         : 'Payment blocked'}
                   </button>
                 )}
-                <p className="decision-meta">
-                  Payment orders created: <strong data-testid="orders-created">{view.checkout.orders_created}</strong>
+                <p className={`orders-evidence ${view.checkout.orders_created === 0 ? 'zero' : ''}`}>
+                  <strong data-testid="orders-created">{view.checkout.orders_created}</strong>
+                  <span>payment order{view.checkout.orders_created === 1 ? '' : 's'} created{view.checkout.orders_created === 0 && !paid ? '. Nothing can be charged.' : ''}</span>
                 </p>
                 <p className="decision-meta">{gateway.sentence}</p>
               </section>
@@ -454,10 +502,32 @@ export default function App() {
 
             <div className="detail">
               {canResolve && (
-                <section className="resolve" aria-label="Resolve the hold">
-                  <h2>Resolve the hold</h2>
-                  <details className="disclosure" open={!check}>
-                    <summary>{check ? 'Enter a corrected invoice' : "Enter the vendor's invoice"}</summary>
+                <section className="resolve panel" aria-labelledby="resolve-title">
+                  <h2 id="resolve-title">{check ? 'Resolve the hold' : "Enter the vendor's invoice"}</h2>
+                  {check && (
+                    <div className="choice" role="group" aria-label="How do you want to resolve it?">
+                      <button type="button" className={`choice-option ${mode === 'invoice' ? 'selected' : ''}`}
+                        aria-pressed={mode === 'invoice'} onClick={() => setResolveMode(mode === 'invoice' ? null : 'invoice')}>
+                        <strong>Enter a corrected invoice</strong>
+                        <span>The vendor sent a new invoice. PayPilot checks it again.</span>
+                      </button>
+                      {check.revision_allowed ? (
+                        <button type="button" className={`choice-option ${mode === 'revision' ? 'selected' : ''}`}
+                          aria-pressed={mode === 'revision'} onClick={() => setResolveMode(mode === 'revision' ? null : 'revision')}>
+                          <strong>Approve the new amount</strong>
+                          <span>Only if you confirmed the change with the vendor.</span>
+                        </button>
+                      ) : (
+                        <p className="choice-option unavailable">
+                          <strong>Approve the new amount</strong>
+                          <span>{check.problem_fields?.includes('payee')
+                            ? 'Not available: a changed recipient can only be fixed by a corrected invoice.'
+                            : 'Not available: only a changed total can be approved.'}</span>
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {mode === 'invoice' && (
                     <form onSubmit={submitInvoice}>
                       <p className="note">Type it exactly as written. PayPilot checks it against your approval again. Leave a field empty if the invoice doesn't state it.</p>
                       <div className="fields">
@@ -492,12 +562,9 @@ export default function App() {
                       </div>
                       <button className="button secondary" disabled={!!busy}>Check invoice</button>
                     </form>
-                  </details>
-
-                  {check?.revision_allowed && (
-                    <details className="disclosure">
-                      <summary>Approve the new amount instead</summary>
-                      <form onSubmit={submitRevision}>
+                  )}
+                  {mode === 'revision' && check?.revision_allowed && (
+                    <form onSubmit={submitRevision}>
                         <p className="note">
                           Only after confirming the change with the vendor. The original
                           {original && <> {money(original.amount, currency)} approval by {original.approved_by}</>} stays on record.
@@ -520,7 +587,6 @@ export default function App() {
                         </div>
                         <button className="button secondary" disabled={!!busy}>Approve the new amount</button>
                       </form>
-                    </details>
                   )}
                 </section>
               )}

@@ -42,7 +42,21 @@ export const storage = {
   set(key, value) {
     try { window.sessionStorage.setItem(key, value) } catch { /* storage unavailable */ }
   },
+  local(key) {
+    try { return window.localStorage.getItem(key) } catch { return null }
+  },
+  setLocal(key, value) {
+    try { window.localStorage.setItem(key, value) } catch { /* storage unavailable */ }
+  },
   remove(key) {
     try { window.sessionStorage.removeItem(key) } catch { /* storage unavailable */ }
   },
+}
+
+// Theme: "light" | "dark" | "system". Only a data attribute on <html>
+// changes; the case, invoice data and payment state are untouched.
+export function applyTheme(choice) {
+  const dark = choice === 'dark' ||
+    (choice === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches)
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light'
 }
