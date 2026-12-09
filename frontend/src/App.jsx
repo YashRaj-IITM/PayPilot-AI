@@ -103,6 +103,7 @@ export default function App() {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [caution, setCaution] = useState('')
   const [invoiceForm, setInvoiceForm] = useState(EMPTY_INVOICE)
   const [revealed, setRevealed] = useState({})
   const [resolveMode, setResolveMode] = useState(null)
@@ -156,9 +157,12 @@ export default function App() {
     setBusy(label)
     setError('')
     setNotice('')
+    setCaution('')
     try {
       const result = await action()
-      if (success) setNotice(typeof success === 'function' ? success(result) : success)
+      const message = typeof success === 'function' ? success(result) : success
+      if (message?.caution) setCaution(message.caution)
+      else if (message) setNotice(message)
       const target = typeof nextCaseId === 'function' ? nextCaseId(result) : selectedId
       if (target !== selectedId) setSelectedId(target)
       await load(target)
@@ -174,6 +178,7 @@ export default function App() {
 
   function chooseCase(id) {
     setResolveMode(null)
+    setCaution('')
     setSelectedId(id)
     setError('')
     setNotice('')
@@ -191,6 +196,7 @@ export default function App() {
   const paid = tx?.status === 'COMPLETED'
   const canResolve = tx?.status === 'APPROVED' && check?.status !== 'MATCH'
   const mode = !check ? 'invoice' : resolveMode
+  const canRevise = Boolean(check?.revision_allowed && check?.budget_check?.within_budget !== false)
   const quote = view?.approved_quote
   const gateway = GATEWAY[paymentMode] || GATEWAY.simulated
   const version = view?.version
@@ -201,16 +207,19 @@ export default function App() {
   const recipientOnly = check?.problem_fields?.length === 1 && check.problem_fields[0] === 'payee'
   const attempted = (view?.events || []).some(e => e.event_type === 'CHECKOUT_HELD')
   const intro = recipientOnly && !attempted && !revealed[caseId] && tx?.status === 'APPROVED'
+    && (view?.invoices || []).length === 1
 
   function submitInvoice(event) {
     event.preventDefault()
     run('invoice', () => api(`/payments/${tx.id}/invoices`, {
       method: 'POST',
       body: { ...invoiceForm, entered_by: 'Treasurer (from vendor email)', expected_version: version }
-    }), result => result.check.status === 'MATCH'
-      ? 'Invoice checked: it matches your approval. Checkout is available.'
-      : 'Invoice checked: it does not match your approval, so checkout stays on hold.'
-    ).then(result => {
+    }), result => {
+      setRevealed(r => ({ ...r, [caseId]: true }))
+      return result.check.status === 'MATCH'
+        ? 'Invoice checked: it matches your approval. Checkout is available.'
+        : { caution: `Invoice checked: it still does not match your approval, so payment stays on hold. ${result.check.headline}` }
+    }).then(result => {
       if (result) setInvoiceForm(EMPTY_INVOICE)
     })
   }
@@ -360,6 +369,8 @@ export default function App() {
         <div aria-live="polite">
           {error && <p className="alert error"><span>{error}</span>
             <button className="link-button" onClick={() => setError('')}>Dismiss</button></p>}
+          {caution && <p className="alert caution"><span>{caution}</span>
+            <button className="link-button" onClick={() => setCaution('')}>Dismiss</button></p>}
           {notice && <p className="alert success"><span>{notice}</span>
             <button className="link-button" onClick={() => setNotice('')}>Dismiss</button></p>}
         </div>
@@ -393,7 +404,7 @@ export default function App() {
         {view && !intro && (
           <div className="layout">
             <section className="summary panel" aria-labelledby="case-title">
-              <p className="case-kicker" id="case-title">{caseLabel(view.procurement.title)}: {quote?.supplier_name}, invoice {invoice?.invoice_number || 'not received'}</p>
+              <h1 className="case-kicker" id="case-title">{caseLabel(view.procurement.title)}: {quote?.supplier_name}, invoice {invoice?.invoice_number || 'not received'}</h1>
 
               <dl className="figures">
                 <div><dt>Approved</dt><dd>{money(approvedAmount, currency)}</dd></div>
@@ -514,7 +525,7 @@ export default function App() {
                         <strong>Enter a corrected invoice</strong>
                         <span>The vendor sent a new invoice. PayPilot checks it again.</span>
                       </button>
-                      {check.revision_allowed ? (
+                      {canRevise ? (
                         <button type="button" className={`choice-option ${mode === 'revision' ? 'selected' : ''}`}
                           aria-pressed={mode === 'revision'} onClick={() => setResolveMode(mode === 'revision' ? null : 'revision')}>
                           <strong>Approve the new amount</strong>
@@ -525,7 +536,9 @@ export default function App() {
                           <strong>Approve the new amount</strong>
                           <span>{check.problem_fields?.includes('payee')
                             ? 'Not available: a changed recipient can only be fixed by a corrected invoice.'
-                            : 'Not available: only a changed total can be approved.'}</span>
+                            : check.revision_allowed && check.budget_check?.within_budget === false
+                              ? `Not available: ${money(invoice?.amount, currency)} is over the ${money(budget, currency)} budget.`
+                              : 'Not available: only a changed total can be approved.'}</span>
                         </p>
                       )}
                     </div>
@@ -566,7 +579,7 @@ export default function App() {
                       <button className="button secondary" disabled={!!busy}>Check invoice</button>
                     </form>
                   )}
-                  {mode === 'revision' && check?.revision_allowed && (
+                  {mode === 'revision' && canRevise && (
                     <form onSubmit={submitRevision}>
                         <p className="note">
                           Only after confirming the change with the vendor. The original

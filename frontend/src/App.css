@@ -19,6 +19,7 @@
   --on-ink: #f6f4ef;
   --disabled: #ece9e2;
   --field-border: #c6c0b3;
+  --placeholder: #67707b;
   color-scheme: light;
   font-family: 'Public Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
   font-size: 16px;
@@ -46,6 +47,7 @@
   --on-ink: #121619;
   --disabled: #242a30;
   --field-border: #48515a;
+  --placeholder: #98a1aa;
   color-scheme: dark;
 }
 
@@ -99,6 +101,7 @@ h2 { font-size: 0.9375rem; font-weight: 600; }
   margin-bottom: 20px; border-radius: 6px; background: var(--surface); border: 1px solid var(--rule); border-left: 4px solid; }
 .alert.error { color: var(--error); border-left-color: var(--error); }
 .alert.success { color: var(--green); border-left-color: var(--green); }
+.alert.caution { color: var(--amber); border-left-color: var(--amber); background: var(--amber-wash); }
 .empty { color: var(--ink-2); padding: 48px 0; }
 
 /* Layout: signature + checkout side by side, details below */
@@ -115,7 +118,7 @@ h2 { font-size: 0.9375rem; font-weight: 600; }
 .panel { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 24px; }
 
 /* Signature comparison */
-.case-kicker { color: var(--ink-2); font-size: 0.875rem; margin-bottom: 16px; }
+.case-kicker { color: var(--ink-2); font-size: 0.875rem; font-weight: 400; letter-spacing: 0; line-height: 1.5; margin-bottom: 16px; }
 .figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
 .figures div { padding: 14px 16px 14px 0; }
 .figures div + div { padding-left: 16px; border-left: 1px solid var(--rule); }
@@ -220,7 +223,7 @@ h2 { font-size: 0.9375rem; font-weight: 600; }
 .fields .wide { grid-column: 1 / -1; }
 label { display: grid; gap: 6px; font-size: 0.875rem; font-weight: 500; min-width: 0; }
 input, select, textarea { width: 100%; min-width: 0; min-height: 44px; border: 1px solid var(--field-border); border-radius: 6px; padding: 10px 12px; background: var(--surface); }
-input::placeholder, textarea::placeholder { color: #8f969e; }
+input::placeholder, textarea::placeholder { color: var(--placeholder); }
 textarea { resize: vertical; }
 
 /* Record column */
@@ -276,6 +279,8 @@ textarea { resize: vertical; }
   .masthead { grid-template-columns: 1fr; padding: 16px 0; }
   .tagline { grid-row: auto; font-size: 0.875rem; }
   .masthead-meta { white-space: normal; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+  .theme-select select { min-height: 44px; }
+  .masthead-meta .link-button { min-height: 44px; display: inline-flex; align-items: center; }
   .cases { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .case-tab { padding: 10px 12px; }
   .case-tab:nth-child(2) { border-right: 0; }
