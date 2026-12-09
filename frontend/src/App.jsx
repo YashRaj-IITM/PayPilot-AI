@@ -5,7 +5,7 @@ const CASE_KEY = 'paypilot.case'
 const EMPTY_INVOICE = { invoice_number: '', quote_reference: '', currency: 'USD', amount: '', payee: '' }
 const GATEWAY = {
   simulated: {
-    label: 'Simulated checkout, no PayPal account needed',
+    label: 'Simulated checkout',
     sentence: 'Payment is simulated by a stand-in for PayPal. No account or money is involved.',
   },
   paypal_sandbox: {
@@ -58,6 +58,8 @@ const caseStatus = item => {
   if (item.check_status === 'MATCH') return ['Ready to pay', 'ok']
   return ['Awaiting invoice', 'neutral']
 }
+
+const sentence = text => text ? text.charAt(0).toUpperCase() + text.slice(1) : text
 
 const initialCaseId = () => {
   const fromUrl = Number(new URLSearchParams(window.location.search).get('case'))
@@ -253,38 +255,66 @@ export default function App() {
       'Your demo cases were reset. Other visitors are not affected.', result => result.case_ids[0])
   }
 
-  const decision = paid ? 'paid' : view?.checkout?.allowed ? 'ready' : 'hold'
 
-  const decisionTitle = {
-    paid: `Simulated payment of ${money(tx?.amount, currency)} complete`,
-    ready: 'Ready to pay',
-    hold: 'Payment on hold',
-  }[decision]
+  const amountField = check?.fields?.find(f => f.field === 'amount')
+  const payeeField = check?.fields?.find(f => f.field === 'payee')
+  const approvedAmount = Number(current?.amount ?? tx?.amount ?? 0)
+  const invoicedAmount = invoice?.amount != null ? Number(invoice.amount) : null
+  const budget = Number(view?.procurement?.budget_amount ?? 0)
+  const difference = invoicedAmount != null ? invoicedAmount - approvedAmount : null
+  const showBar = difference != null && difference > 0 && invoicedAmount <= budget && budget > 0
+  const simulated = paymentMode !== 'paypal_sandbox'
+  const payLabel = amount => `Pay ${money(amount, currency)}${simulated ? ' (simulated)' : ' with PayPal Sandbox'}`
+
+  const status = paid
+    ? { tone: 'ok', word: 'Paid', mark: '✓', line: 'Simulated payment complete. No real money moved.' }
+    : view?.checkout?.allowed
+      ? { tone: 'ok', word: 'Ready to pay', mark: '✓', line: 'The invoice matches what you approved.' }
+      : { tone: 'hold', word: 'On hold', mark: '‖', line: check?.status === 'HOLD'
+          ? 'Payment stays blocked until the invoice matches your approval.'
+          : (view?.checkout?.reasons || [])[0] }
+
+  const eventLabel = type => ({
+    APPROVED: 'Approved', INVOICE_HELD: 'Held', INVOICE_MATCHED: 'Matched',
+    CHECKOUT_HELD: 'Payment blocked', REVISION_APPROVED: 'Change approved',
+    ORDER_CREATED: 'Checkout started', ORDER_REUSED: 'Checkout resumed',
+    ORDER_ABANDONED: 'Order expired', CHECKOUT_PENDING: 'Pending',
+    PAYMENT_CAPTURED: 'Paid', CAPTURE_MISMATCH: 'Needs review',
+  }[type] || 'Update')
+
+  const timeOf = iso => new Date(iso).toLocaleString([], {
+    day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'
+  })
 
   return (
     <div className="page">
       <header className="masthead">
-        <div className="wordmark">PayPilot</div>
-        <p className="tagline">See what changed since you approved, before you pay.</p>
+        <a className="brand" href="/" aria-label="PayPilot home">
+          <svg className="brand-mark" viewBox="0 0 28 28" aria-hidden="true">
+            <rect x="1" y="1" width="26" height="26" rx="6" />
+            <path d="M7 10.5h11M7 17.5h14" />
+            <path d="M20.5 7v7" className="stop" />
+          </svg>
+          <span className="wordmark">PayPilot</span>
+        </a>
+        <p className="tagline">Checks every invoice against what you approved, before any money moves.</p>
         <div className="masthead-meta">
-          <span>Demo with fictional data. {gateway.label}.</span>
-          {demoMode && (
-            <button className="link-button" onClick={resetDemo} disabled={!!busy}>Reset my demo</button>
-          )}
+          <span>Fictional demo{simulated ? ', simulated payments' : ', PayPal Sandbox'}</span>
+          {demoMode && <button className="link-button" onClick={resetDemo} disabled={!!busy}>Reset my demo</button>}
         </div>
       </header>
 
       {cases.length > 0 && (
         <nav className="cases" aria-label="Try a case">
           {cases.map(item => {
-            const [status, tone] = caseStatus(item)
+            const [label, tone] = caseStatus(item)
             const active = item.id === caseId
             return (
               <button key={item.id} className={`case-tab ${active ? 'active' : ''}`}
                 aria-current={active ? 'true' : undefined}
                 onClick={() => chooseCase(item.id)} disabled={!!busy}>
                 <span className="case-name">{caseLabel(item.title)}</span>
-                <span className={`case-status ${tone}`}>{status}</span>
+                <span className={`case-status ${tone}`}>{label}</span>
               </button>
             )
           })}
@@ -303,7 +333,7 @@ export default function App() {
         {!view && !busy && <p className="empty">No purchases yet. Start the backend with PAYPILOT_DEMO_MODE=true to load the demo cases.</p>}
 
         {view && intro && (
-          <section className="intro">
+          <section className="intro panel">
             <h1>Would you pay this invoice?</h1>
             <p className="lede">The printer emailed this invoice for the posters your club approved.</p>
             <dl className="invoice-sheet">
@@ -327,162 +357,192 @@ export default function App() {
 
         {view && !intro && (
           <div className="layout">
-            <section className="main-col">
-              <h1>Would you pay this invoice?</h1>
-              <p className="lede">{quote?.supplier_name} sent invoice {invoice?.invoice_number || 'for this purchase'}. Here it is next to what you approved.</p>
+            <section className="signature panel" aria-labelledby="case-title">
+              <p className="case-kicker" id="case-title">{caseLabel(view.procurement.title)}: {quote?.supplier_name}, invoice {invoice?.invoice_number || 'not received'}</p>
 
-              {!check && <p className="verdict hold">No invoice has arrived for this approval yet, so payment stays on hold.</p>}
+              <dl className="figures">
+                <div><dt>Approved</dt><dd>{money(approvedAmount, currency)}</dd></div>
+                <div className={amountField?.status !== 'match' ? 'flag' : ''}>
+                  <dt>Invoiced</dt><dd>{invoicedAmount != null ? money(invoicedAmount, currency) : 'Not stated'}</dd>
+                </div>
+                <div className={difference ? 'flag' : ''}>
+                  <dt>Difference</dt>
+                  <dd>{difference == null ? '—' : `${difference > 0 ? '+' : difference < 0 ? '−' : ''}${money(Math.abs(difference), currency)}`}</dd>
+                </div>
+                <div><dt>Budget</dt><dd>{money(budget, currency)}</dd></div>
+              </dl>
+
+              {showBar && (
+                <figure className="budget-bar" aria-label={`Budget ${money(budget, currency)}: ${money(approvedAmount, currency)} approved, ${money(difference, currency)} invoiced but not approved, ${money(budget - invoicedAmount, currency)} unused.`}>
+                  <div className="bar" aria-hidden="true">
+                    <span className="seg approved" style={{ width: `${approvedAmount / budget * 100}%` }} />
+                    <span className="seg extra" style={{ width: `${difference / budget * 100}%` }} />
+                    <span className="seg spare" style={{ width: `${(budget - invoicedAmount) / budget * 100}%` }} />
+                  </div>
+                  <figcaption className="bar-legend">
+                    <span><i className="key approved" />{money(approvedAmount, currency)} approved</span>
+                    <span><i className="key extra" />{money(difference, currency)} not approved</span>
+                    <span><i className="key spare" />{money(budget - invoicedAmount, currency)} unused budget</span>
+                  </figcaption>
+                </figure>
+              )}
+
+              {payeeField && payeeField.status !== 'match' && (
+                <div className="payee-compare">
+                  <p><span className="payee-label">Approved pay-to</span><span>{shown(payeeField, payeeField.approved, currency)}</span></p>
+                  <p className="flag"><span className="payee-label">Invoice pay-to</span><span>{shown(payeeField, payeeField.invoiced, currency)}</span></p>
+                </div>
+              )}
+
+              {check && !paid && (
+                <div className={`verdict ${check.status === 'MATCH' ? 'ok' : 'hold'}`} role="status">
+                  <p className="insight">
+                    {showBar ? 'Within budget does not mean approved.' : check.headline}
+                  </p>
+                  {showBar && <p className="insight-sub">{sentence(check.headline.replace(/^On hold: /, ''))}</p>}
+                  {check.next_action && <p className="verdict-next">{check.next_action}</p>}
+                </div>
+              )}
+              {paid && (
+                <div className="verdict ok" role="status">
+                  <p className="insight">Simulated payment complete. No real money moved.</p>
+                  <p className="verdict-next">The amount confirmed at checkout matched your approval.</p>
+                </div>
+              )}
 
               {check && (
-                <>
-                  <div className={`verdict ${paid || check.status === 'MATCH' ? 'ok' : 'hold'}`} role="status">
-                    <p className="verdict-line">
-                      {paid ? `Paid. The amount confirmed at checkout matched your approval.` : check.headline}
-                    </p>
-                    {!paid && check.next_action && <p className="verdict-next">{check.next_action}</p>}
-                  </div>
-
-                  <table className="compare">
-                    <caption className="sr-only">Approved quote compared with the invoice</caption>
-                    <thead>
-                      <tr><th scope="col"><span className="sr-only">Field</span></th><th scope="col">You approved</th><th scope="col">Invoice says</th><th scope="col"><span className="sr-only">Result</span></th></tr>
-                    </thead>
-                    <tbody>
-                      {check.fields.map(field => (
-                        <tr key={field.field} className={field.status !== 'match' ? 'flagged' : ''}>
-                          <th scope="row">{field.label}</th>
-                          <td>{shown(field, field.approved, currency)}</td>
-                          <td className="invoiced">{shown(field, field.invoiced, currency)}</td>
-                          <td><FieldResult field={field} currency={currency} /></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-
-                  {!paid && (
-                    <ul className="explanations">
-                      {check.fields.filter(f => f.status !== 'match').map(field => (
-                        <li key={field.field}>{field.explanation}</li>
-                      ))}
-                      {check.budget_check?.note && <li>{check.budget_check.note}</li>}
-                    </ul>
-                  )}
-                </>
-              )}
-
-              {tx && (
-                <section className={`decision ${decision}`} aria-labelledby="decision-title">
-                  <h2 id="decision-title">{decisionTitle}</h2>
-                  {decision === 'hold' && view.checkout.reasons.filter(r => r !== check?.headline).length > 0 && (
-                    <p className="decision-reason">{view.checkout.reasons.filter(r => r !== check?.headline).join(' ')}</p>
-                  )}
-                  {decision === 'hold' && check?.status === 'HOLD' && (
-                    <p className="decision-reason">Resolve the difference above to continue.</p>
-                  )}
-                  {paid ? (
-                    <p className="decision-reason">Capture {tx.paypal_capture_id}. No real money moved.</p>
-                  ) : (
-                    <button className="button primary" onClick={pay} disabled={!!busy || !view.checkout.allowed}>
-                      {busy === 'pay' ? 'Starting payment…'
-                        : view.checkout.allowed
-                          ? `${tx.status === 'ORDER_CREATED' ? 'Continue paying' : 'Pay vendor'} ${money(tx.amount, currency)}`
-                          : 'Pay vendor'}
-                    </button>
-                  )}
-                  <p className="note">
-                    {gateway.sentence} Payment orders created for this purchase: <strong data-testid="orders-created">{view.checkout.orders_created}</strong>.
-                  </p>
-                </section>
-              )}
-
-              {canResolve && (
-                <section className="resolve">
-                  <form onSubmit={submitInvoice}>
-                    <h2>{check ? 'The vendor sent a corrected invoice' : "Enter the vendor's invoice"}</h2>
-                    <p className="note">Type it exactly as written. PayPilot checks it against your approval again. Leave a field empty if the invoice doesn't state it.</p>
-                    <div className="fields">
-                      <label>Invoice number
-                        <input value={invoiceForm.invoice_number} placeholder="INV-3302-B"
-                          onChange={e => setInvoiceForm({ ...invoiceForm, invoice_number: e.target.value })} />
-                      </label>
-                      <label>Quote reference
-                        <input value={invoiceForm.quote_reference} placeholder={current?.quote_reference || ''}
-                          onChange={e => setInvoiceForm({ ...invoiceForm, quote_reference: e.target.value })} />
-                      </label>
-                      <label>Currency
-                        <select value={invoiceForm.currency}
-                          onChange={e => setInvoiceForm({ ...invoiceForm, currency: e.target.value })}>
-                          <option value="USD">USD</option>
-                          <option value="EUR">EUR</option>
-                          <option value="GBP">GBP</option>
-                          <option value="INR">INR</option>
-                          <option value="">Not stated</option>
-                        </select>
-                      </label>
-                      <label>Total
-                        <input inputMode="decimal" value={invoiceForm.amount} placeholder="480.00"
-                          onChange={e => setInvoiceForm({ ...invoiceForm, amount: e.target.value })} />
-                      </label>
-                      {current?.payee && (
-                        <label className="wide">Pay to
-                          <input value={invoiceForm.payee} placeholder={current.payee}
-                            onChange={e => setInvoiceForm({ ...invoiceForm, payee: e.target.value })} />
-                        </label>
-                      )}
-                    </div>
-                    <button className="button secondary" disabled={!!busy}>Check invoice</button>
-                  </form>
-
-                  {check?.revision_allowed && (
-                    <form onSubmit={submitRevision}>
-                      <h2>The new amount is legitimate</h2>
-                      <p className="note">
-                        Only after confirming the change with the vendor. The original
-                        {original && <> {money(original.amount, currency)} approval by {original.approved_by}</>} stays on record.
-                        Names are self-reported because this demo has no login.
-                      </p>
-                      <div className="fields single">
-                        <label>Type the new total exactly
-                          <input required inputMode="decimal" value={revisionForm.amount}
-                            onChange={e => setRevisionForm({ ...revisionForm, amount: e.target.value })} />
-                        </label>
-                        <label>Your name (self-reported)
-                          <input required minLength={2} value={revisionForm.approved_by}
-                            onChange={e => setRevisionForm({ ...revisionForm, approved_by: e.target.value })} />
-                        </label>
-                        <label>Why is the change legitimate?
-                          <textarea required minLength={10} rows={2} value={revisionForm.reason}
-                            placeholder="Confirmed by phone: we added lamination"
-                            onChange={e => setRevisionForm({ ...revisionForm, reason: e.target.value })} />
-                        </label>
-                      </div>
-                      <button className="button secondary" disabled={!!busy}>Approve the new amount</button>
-                    </form>
-                  )}
-                </section>
+                <table className="compare">
+                  <caption className="sr-only">Every checked field, approved compared with invoice</caption>
+                  <thead>
+                    <tr><th scope="col">Checked field</th><th scope="col">You approved</th><th scope="col">Invoice says</th><th scope="col"><span className="sr-only">Result</span></th></tr>
+                  </thead>
+                  <tbody>
+                    {check.fields.map(field => (
+                      <tr key={field.field} className={field.status !== 'match' ? 'flagged' : ''}>
+                        <th scope="row">{field.label}</th>
+                        <td>{shown(field, field.approved, currency)}</td>
+                        <td className="invoiced">{shown(field, field.invoiced, currency)}</td>
+                        <td><FieldResult field={field} currency={currency} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               )}
             </section>
 
-            <aside className="side-col">
+            {tx && (
+              <section className={`decision panel ${paid ? 'paid' : view.checkout.allowed ? 'ready' : 'hold'}`} aria-labelledby="decision-title">
+                <p className="decision-label">Checkout</p>
+                <h2 id="decision-title"><span className="state-mark" aria-hidden="true">{status.mark}</span>{status.word}</h2>
+                {status.line && <p className="decision-line">{status.line}</p>}
+                {paid ? (
+                  <p className="decision-meta">Capture {tx.paypal_capture_id}</p>
+                ) : (
+                  <button className="button primary" onClick={pay} disabled={!!busy || !view.checkout.allowed}>
+                    {busy === 'pay' ? 'Starting payment…'
+                      : view.checkout.allowed
+                        ? (tx.status === 'ORDER_CREATED' ? `Continue: ${payLabel(tx.amount)}` : payLabel(tx.amount))
+                        : 'Payment blocked'}
+                  </button>
+                )}
+                <p className="decision-meta">
+                  Payment orders created: <strong data-testid="orders-created">{view.checkout.orders_created}</strong>
+                </p>
+                <p className="decision-meta">{gateway.sentence}</p>
+              </section>
+            )}
+
+            <div className="detail">
+              {canResolve && (
+                <section className="resolve" aria-label="Resolve the hold">
+                  <h2>Resolve the hold</h2>
+                  <details className="disclosure" open={!check}>
+                    <summary>{check ? 'Enter a corrected invoice' : "Enter the vendor's invoice"}</summary>
+                    <form onSubmit={submitInvoice}>
+                      <p className="note">Type it exactly as written. PayPilot checks it against your approval again. Leave a field empty if the invoice doesn't state it.</p>
+                      <div className="fields">
+                        <label>Invoice number
+                          <input value={invoiceForm.invoice_number} placeholder="INV-3302-B"
+                            onChange={e => setInvoiceForm({ ...invoiceForm, invoice_number: e.target.value })} />
+                        </label>
+                        <label>Quote reference
+                          <input value={invoiceForm.quote_reference} placeholder={current?.quote_reference || ''}
+                            onChange={e => setInvoiceForm({ ...invoiceForm, quote_reference: e.target.value })} />
+                        </label>
+                        <label>Currency
+                          <select value={invoiceForm.currency}
+                            onChange={e => setInvoiceForm({ ...invoiceForm, currency: e.target.value })}>
+                            <option value="USD">USD</option>
+                            <option value="EUR">EUR</option>
+                            <option value="GBP">GBP</option>
+                            <option value="INR">INR</option>
+                            <option value="">Not stated</option>
+                          </select>
+                        </label>
+                        <label>Total
+                          <input inputMode="decimal" value={invoiceForm.amount} placeholder="480.00"
+                            onChange={e => setInvoiceForm({ ...invoiceForm, amount: e.target.value })} />
+                        </label>
+                        {current?.payee && (
+                          <label className="wide">Pay to
+                            <input value={invoiceForm.payee} placeholder={current.payee}
+                              onChange={e => setInvoiceForm({ ...invoiceForm, payee: e.target.value })} />
+                          </label>
+                        )}
+                      </div>
+                      <button className="button secondary" disabled={!!busy}>Check invoice</button>
+                    </form>
+                  </details>
+
+                  {check?.revision_allowed && (
+                    <details className="disclosure">
+                      <summary>Approve the new amount instead</summary>
+                      <form onSubmit={submitRevision}>
+                        <p className="note">
+                          Only after confirming the change with the vendor. The original
+                          {original && <> {money(original.amount, currency)} approval by {original.approved_by}</>} stays on record.
+                          Names are self-reported because this demo has no login.
+                        </p>
+                        <div className="fields single">
+                          <label>Type the new total exactly
+                            <input required inputMode="decimal" value={revisionForm.amount}
+                              onChange={e => setRevisionForm({ ...revisionForm, amount: e.target.value })} />
+                          </label>
+                          <label>Your name (self-reported)
+                            <input required minLength={2} value={revisionForm.approved_by}
+                              onChange={e => setRevisionForm({ ...revisionForm, approved_by: e.target.value })} />
+                          </label>
+                          <label>Why is the change legitimate?
+                            <textarea required minLength={10} rows={2} value={revisionForm.reason}
+                              placeholder="Confirmed by phone: we added lamination"
+                              onChange={e => setRevisionForm({ ...revisionForm, reason: e.target.value })} />
+                          </label>
+                        </div>
+                        <button className="button secondary" disabled={!!busy}>Approve the new amount</button>
+                      </form>
+                    </details>
+                  )}
+                </section>
+              )}
+            </div>
+
+            <aside className="record">
               {quote && (
                 <section>
-                  <h2>What you approved</h2>
-                  <dl className="facts">
-                    <div><dt>Vendor</dt><dd>{quote.supplier_name}</dd></div>
-                    <div><dt>Item</dt><dd>{quote.item_description}</dd></div>
-                    <div><dt>Quote</dt><dd>{current?.quote_reference}</dd></div>
-                    {current?.payee && <div><dt>Pay to</dt><dd>{current.payee}</dd></div>}
-                    <div><dt>Budget</dt><dd>{money(view.procurement.budget_amount, currency)}</dd></div>
-                  </dl>
+                  <h2>Approval record</h2>
                   <ol className="approvals">
                     {approvals.map(a => (
                       <li key={a.id} className={a.kind.toLowerCase()}>
-                        <span className="approval-amount">{money(a.amount, a.currency)}</span>
-                        <span>{a.kind === 'ORIGINAL' ? 'Original approval' : `Approved change from ${money(a.previous_amount, a.currency)}`} by {a.approved_by}, self-reported</span>
+                        <span className="approval-head">
+                          <span>{a.kind === 'ORIGINAL' ? 'Original approval' : 'Approved change'}</span>
+                          <span className="num">{money(a.amount, a.currency)}</span>
+                        </span>
+                        <span className="quiet-text">{a.approved_by}, self-reported{a.previous_amount ? `, was ${money(a.previous_amount, a.currency)}` : ''}</span>
                         {a.reason && <span className="quiet-text">“{a.reason}”</span>}
                       </li>
                     ))}
                   </ol>
+                  <p className="quiet-text small">Quote {current?.quote_reference}: {quote.item_description}</p>
                 </section>
               )}
 
@@ -491,9 +551,8 @@ export default function App() {
                 <ol className="timeline">
                   {[...view.events].reverse().map(event => (
                     <li key={event.id} className={`ev-${event.event_type.toLowerCase()}`}>
-                      <time dateTime={event.created_at}>
-                        {new Date(event.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
-                      </time>
+                      <p className="ev-head"><strong>{eventLabel(event.event_type)}</strong>
+                        <time dateTime={event.created_at}>{timeOf(event.created_at)}</time></p>
                       <p>{event.message}</p>
                     </li>
                   ))}
@@ -504,12 +563,10 @@ export default function App() {
         )}
 
         <footer className="limits">
-          <h2>What PayPilot can't do</h2>
-          <p>
-            It compares an invoice with what you approved. It can't tell whether a vendor is honest,
-            and a matching invoice can still be fraudulent. There is no login, so approver names are
-            self-reported. {gateway.sentence} Each visitor gets a private copy of the fictional cases.
-          </p>
+          <p><strong>What PayPilot can't do.</strong> It compares an invoice with what you approved; it can't tell
+            whether a vendor is honest, and a matching invoice can still be fraudulent. Approver names are
+            self-reported because there is no login. {gateway.sentence} Each visitor gets a private copy of
+            the fictional cases.</p>
         </footer>
       </main>
     </div>
