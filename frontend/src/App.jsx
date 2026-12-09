@@ -1,20 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
-import {
-  CheckCircle2, CircleAlert, CircleHelp, CreditCard, FileText, History,
-  Loader2, Lock, RotateCcw, ShieldCheck, TriangleAlert, X
-} from 'lucide-react'
 import { api, money, storage } from './api'
 
 const CASE_KEY = 'paypilot.case'
 const EMPTY_INVOICE = { invoice_number: '', quote_reference: '', currency: 'USD', amount: '', payee: '' }
 const GATEWAY = {
   simulated: {
-    pill: 'Simulated checkout · no PayPal account needed',
-    sentence: 'Simulated vendor payment: a built-in stand-in for PayPal, so no account or money is involved.',
+    label: 'Simulated checkout, no PayPal account needed',
+    sentence: 'Payment is simulated by a stand-in for PayPal. No account or money is involved.',
   },
   paypal_sandbox: {
-    pill: 'PayPal Sandbox',
-    sentence: "Simulated vendor payment through PayPal Sandbox: test money goes to PayPilot's Sandbox account, not the vendor.",
+    label: 'PayPal Sandbox checkout',
+    sentence: "Payment runs in PayPal Sandbox. Test money goes to PayPilot's Sandbox account, not the vendor.",
   },
 }
 // Handled once per page load and shared by every effect run, so React's
@@ -52,15 +48,15 @@ const caseLabel = title => {
   return label ? label.charAt(0).toUpperCase() + label.slice(1) : 'Case'
 }
 
-const caseChip = item => {
-  if (item.transaction_status === 'COMPLETED') return ['Paid', 'paid']
+const caseStatus = item => {
+  if (item.transaction_status === 'COMPLETED') return ['Paid', 'ok']
   if (item.transaction_status === 'NEEDS_REVIEW') return ['Needs review', 'hold']
   if (item.transaction_status === 'ORDER_CREATED' || item.transaction_status === 'ORDER_PENDING')
-    return ['Payment started', 'started']
-  if (item.unreviewed) return ['New invoice', 'waiting']
+    return ['Payment started', 'neutral']
+  if (item.unreviewed) return ['New invoice', 'neutral']
   if (item.check_status === 'HOLD') return ['On hold', 'hold']
-  if (item.check_status === 'MATCH') return ['Ready to pay', 'ready']
-  return ['Awaiting invoice', 'waiting']
+  if (item.check_status === 'MATCH') return ['Ready to pay', 'ok']
+  return ['Awaiting invoice', 'neutral']
 }
 
 const initialCaseId = () => {
@@ -71,27 +67,28 @@ const initialCaseId = () => {
 }
 
 function FieldResult({ field, currency }) {
-  if (field.status === 'match') {
-    return <span className="result match"><CheckCircle2 size={15} aria-hidden /> Matches</span>
-  }
-  if (field.status === 'missing') {
-    return <span className="result missing"><CircleHelp size={15} aria-hidden /> Missing</span>
-  }
+  if (field.status === 'match') return <span className="result match">Matches</span>
+  if (field.status === 'missing') return <span className="result missing">Missing</span>
   if (field.field === 'amount' && field.difference) {
     const diff = Number(field.difference)
     return (
       <span className="result different">
-        <CircleAlert size={15} aria-hidden />
-        {diff > 0 ? '+' : '−'}{money(Math.abs(diff), currency)} {diff > 0 ? 'more' : 'less'}
+        {money(Math.abs(diff), currency)} {diff > 0 ? 'more' : 'less'}
       </span>
     )
   }
-  return <span className="result different"><CircleAlert size={15} aria-hidden /> Different</span>
+  return <span className="result different">Different</span>
 }
 
 const shown = (field, value, currency) => {
-  if (value === null || value === undefined) return <em className="absent">not stated</em>
-  return field.field === 'amount' ? money(value, currency) : value
+  if (value === null || value === undefined) return <em className="absent">Not stated</em>
+  if (field.field === 'amount') return money(value, currency)
+  if (field.field === 'payee' && value.includes('@')) {
+    // Let long addresses wrap after the @ instead of mid-word.
+    const [local, domain] = value.split('@')
+    return <>{local}@<wbr />{domain}</>
+  }
+  return value
 }
 
 export default function App() {
@@ -241,7 +238,7 @@ export default function App() {
           setError(captureErr.message)
         }
       } else if (err.data?.hold) {
-        setError(`Payment held by PayPilot. No payment order was created. ${err.data.reasons.join(' ')}`)
+        setNotice('PayPilot held this payment before it started. No payment order was created. The comparison below shows why.')
       } else {
         setError(err.message)
       }
@@ -256,160 +253,160 @@ export default function App() {
       'Your demo cases were reset. Other visitors are not affected.', result => result.case_ids[0])
   }
 
-  const decision = paid
-    ? { tone: 'ok', title: `Simulated payment complete · ${money(tx.amount, currency)}`, icon: CheckCircle2 }
-    : view?.checkout?.allowed
-      ? { tone: 'ok', title: 'Ready for checkout', icon: CheckCircle2 }
-      : { tone: 'hold', title: 'Payment on hold', icon: Lock }
+  const decision = paid ? 'paid' : view?.checkout?.allowed ? 'ready' : 'hold'
+
+  const decisionTitle = {
+    paid: `Simulated payment of ${money(tx?.amount, currency)} complete`,
+    ready: 'Ready to pay',
+    hold: 'Payment on hold',
+  }[decision]
 
   return (
     <div className="page">
-      <header className="topbar">
-        <div className="brand">
-          <span className="brand-mark"><ShieldCheck size={20} aria-hidden /></span>
-          <span>PayPilot<small>Check the invoice before you pay</small></span>
-        </div>
-        <div className="top-actions">
-          <span className="pill">Demo · fictional data · {gateway.pill}</span>
+      <header className="masthead">
+        <div className="wordmark">PayPilot</div>
+        <p className="tagline">See what changed since you approved, before you pay.</p>
+        <div className="masthead-meta">
+          <span>Demo with fictional data. {gateway.label}.</span>
           {demoMode && (
-            <button className="button ghost" onClick={resetDemo} disabled={!!busy}>
-              <RotateCcw size={15} aria-hidden /> Reset my demo
-            </button>
+            <button className="link-button" onClick={resetDemo} disabled={!!busy}>Reset my demo</button>
           )}
         </div>
       </header>
 
+      {cases.length > 0 && (
+        <nav className="cases" aria-label="Try a case">
+          {cases.map(item => {
+            const [status, tone] = caseStatus(item)
+            const active = item.id === caseId
+            return (
+              <button key={item.id} className={`case-tab ${active ? 'active' : ''}`}
+                aria-current={active ? 'true' : undefined}
+                onClick={() => chooseCase(item.id)} disabled={!!busy}>
+                <span className="case-name">{caseLabel(item.title)}</span>
+                <span className={`case-status ${tone}`}>{status}</span>
+              </button>
+            )
+          })}
+        </nav>
+      )}
+
       <main className="content">
-        <p className="promise">
-          Before you pay, see exactly what changed since you approved the purchase.
-        </p>
-
-        {cases.length > 0 && (
-          <nav className="case-tabs" aria-label="Try a case">
-            <span className="tabs-label">Try a case</span>
-            {cases.map(item => {
-              const [chip, tone] = caseChip(item)
-              return (
-                <button key={item.id}
-                  className={`case-tab ${item.id === caseId ? 'active' : ''}`}
-                  aria-current={item.id === caseId ? 'true' : undefined}
-                  onClick={() => chooseCase(item.id)} disabled={!!busy}>
-                  <span>{caseLabel(item.title)}</span>
-                  <span className={`chip ${tone}`}>{chip}</span>
-                </button>
-              )
-            })}
-          </nav>
-        )}
-
         <div aria-live="polite">
-          {error && <div className="alert error"><TriangleAlert size={17} aria-hidden /><span>{error}</span>
-            <button aria-label="Dismiss" onClick={() => setError('')}><X size={15} /></button></div>}
-          {notice && <div className="alert success"><CheckCircle2 size={17} aria-hidden /><span>{notice}</span>
-            <button aria-label="Dismiss" onClick={() => setNotice('')}><X size={15} /></button></div>}
+          {error && <p className="alert error"><span>{error}</span>
+            <button className="link-button" onClick={() => setError('')}>Dismiss</button></p>}
+          {notice && <p className="alert success"><span>{notice}</span>
+            <button className="link-button" onClick={() => setNotice('')}>Dismiss</button></p>}
         </div>
 
-        {!view && busy && <div className="empty"><Loader2 className="spin" /> Loading…</div>}
-        {!view && !busy && <div className="empty">No purchases yet. Start the backend with PAYPILOT_DEMO_MODE=true to load the demo cases.</div>}
+        {!view && busy && <p className="empty">Loading your demo…</p>}
+        {!view && !busy && <p className="empty">No purchases yet. Start the backend with PAYPILOT_DEMO_MODE=true to load the demo cases.</p>}
 
         {view && intro && (
-          <div className="layout">
-            <section className="main-col">
-              <div className="card intro">
-                <p className="eyebrow">{view.procurement.title}</p>
-                <h1>Would you pay this invoice?</h1>
-                <p className="muted">The printer emailed this invoice for the posters you approved.</p>
-                <dl className="invoice-sheet">
-                  <div><dt>From</dt><dd>{quote?.supplier_name}</dd></div>
-                  <div><dt>Invoice</dt><dd>{invoice?.invoice_number}</dd></div>
-                  <div><dt>For quote</dt><dd>{invoice?.quote_reference}</dd></div>
-                  <div><dt>Pay to</dt><dd>{invoice?.payee}</dd></div>
-                  <div className="sheet-total"><dt>Total due</dt><dd>{money(invoice?.amount, invoice?.currency || currency)}</dd></div>
-                </dl>
-                <div className="intro-actions">
-                  <button className="button primary" onClick={pay} disabled={!!busy}>
-                    {busy === 'pay' ? <Loader2 className="spin" size={16} /> : <CreditCard size={16} aria-hidden />}
-                    Try simulated payment · {money(invoice?.amount, currency)}
-                  </button>
-                  <button className="button ghost" onClick={() => setRevealed({ ...revealed, [caseId]: true })}>
-                    Show comparison
-                  </button>
-                </div>
-                <p className="hint">Trying the payment is safe: PayPilot checks the invoice on the server first.</p>
-              </div>
-            </section>
-          </div>
+          <section className="intro">
+            <h1>Would you pay this invoice?</h1>
+            <p className="lede">The printer emailed this invoice for the posters your club approved.</p>
+            <dl className="invoice-sheet">
+              <div><dt>From</dt><dd>{quote?.supplier_name}</dd></div>
+              <div><dt>Invoice</dt><dd>{invoice?.invoice_number}</dd></div>
+              <div><dt>For quote</dt><dd>{invoice?.quote_reference}</dd></div>
+              <div><dt>Pay to</dt><dd>{invoice?.payee}</dd></div>
+              <div className="sheet-total"><dt>Total due</dt><dd>{money(invoice?.amount, invoice?.currency || currency)}</dd></div>
+            </dl>
+            <div className="actions">
+              <button className="button primary" onClick={pay} disabled={!!busy}>
+                Try simulated payment of {money(invoice?.amount, currency)}
+              </button>
+              <button className="button quiet" onClick={() => setRevealed({ ...revealed, [caseId]: true })}>
+                Show comparison
+              </button>
+            </div>
+            <p className="note">Trying it is safe. PayPilot checks the invoice on the server before any payment starts.</p>
+          </section>
         )}
 
         {view && !intro && (
           <div className="layout">
             <section className="main-col">
-              <div className="card">
-                <div className="card-head">
-                  <div>
-                    <p className="eyebrow">{view.procurement.title}</p>
-                    <h1>Would you pay this invoice?</h1>
+              <h1>Would you pay this invoice?</h1>
+              <p className="lede">{quote?.supplier_name} sent invoice {invoice?.invoice_number || 'for this purchase'}. Here it is next to what you approved.</p>
+
+              {!check && <p className="verdict hold">No invoice has arrived for this approval yet, so payment stays on hold.</p>}
+
+              {check && (
+                <>
+                  <div className={`verdict ${paid || check.status === 'MATCH' ? 'ok' : 'hold'}`} role="status">
+                    <p className="verdict-line">
+                      {paid ? `Paid. The amount confirmed at checkout matched your approval.` : check.headline}
+                    </p>
+                    {!paid && check.next_action && <p className="verdict-next">{check.next_action}</p>}
                   </div>
-                  {invoice && <span className="invoice-tag"><FileText size={15} aria-hidden /> {invoice.invoice_number || `Invoice #${invoice.id}`}</span>}
-                </div>
 
-                {!check && <p className="muted">No invoice has been received for this approval yet. Checkout stays on hold.</p>}
+                  <table className="compare">
+                    <caption className="sr-only">Approved quote compared with the invoice</caption>
+                    <thead>
+                      <tr><th scope="col"><span className="sr-only">Field</span></th><th scope="col">You approved</th><th scope="col">Invoice says</th><th scope="col"><span className="sr-only">Result</span></th></tr>
+                    </thead>
+                    <tbody>
+                      {check.fields.map(field => (
+                        <tr key={field.field} className={field.status !== 'match' ? 'flagged' : ''}>
+                          <th scope="row">{field.label}</th>
+                          <td>{shown(field, field.approved, currency)}</td>
+                          <td className="invoiced">{shown(field, field.invoiced, currency)}</td>
+                          <td><FieldResult field={field} currency={currency} /></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
 
-                {check && (
-                  <>
-                    <div className={`verdict ${paid || check.status === 'MATCH' ? 'ok' : 'hold'}`} role="status">
-                      {paid || check.status === 'MATCH'
-                        ? <CheckCircle2 size={22} aria-hidden />
-                        : <Lock size={22} aria-hidden />}
-                      <div>
-                        <strong>{paid ? `Simulated payment complete · ${money(tx.amount, currency)}` : check.headline}</strong>
-                        {!paid && check.next_action && <p>{check.next_action}</p>}
-                        {paid && <p>The amount confirmed at checkout matched your approval. No real money moved.</p>}
-                      </div>
-                    </div>
+                  {!paid && (
+                    <ul className="explanations">
+                      {check.fields.filter(f => f.status !== 'match').map(field => (
+                        <li key={field.field}>{field.explanation}</li>
+                      ))}
+                      {check.budget_check?.note && <li>{check.budget_check.note}</li>}
+                    </ul>
+                  )}
+                </>
+              )}
 
-                    <table className="compare">
-                      <caption className="sr-only">Approved quote compared with the invoice</caption>
-                      <thead>
-                        <tr><th scope="col">Field</th><th scope="col">You approved</th><th scope="col">Invoice says</th><th scope="col">Result</th></tr>
-                      </thead>
-                      <tbody>
-                        {check.fields.map(field => (
-                          <tr key={field.field} className={field.status !== 'match' ? 'flagged' : ''}>
-                            <th scope="row">{field.label}</th>
-                            <td>{shown(field, field.approved, currency)}</td>
-                            <td>{shown(field, field.invoiced, currency)}</td>
-                            <td><FieldResult field={field} currency={currency} /></td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-
-                    {!paid && check.fields.filter(f => f.status !== 'match').map(field => (
-                      <p className="explain" key={field.field}><CircleAlert size={15} aria-hidden /> {field.explanation}</p>
-                    ))}
-
-                    {!paid && check.budget_check?.note && (
-                      <p className="budget-note">
-                        <strong>Budget {money(check.budget_check.budget, currency)}.</strong> {check.budget_check.note}
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
+              {tx && (
+                <section className={`decision ${decision}`} aria-labelledby="decision-title">
+                  <h2 id="decision-title">{decisionTitle}</h2>
+                  {decision === 'hold' && view.checkout.reasons.filter(r => r !== check?.headline).length > 0 && (
+                    <p className="decision-reason">{view.checkout.reasons.filter(r => r !== check?.headline).join(' ')}</p>
+                  )}
+                  {decision === 'hold' && check?.status === 'HOLD' && (
+                    <p className="decision-reason">Resolve the difference above to continue.</p>
+                  )}
+                  {paid ? (
+                    <p className="decision-reason">Capture {tx.paypal_capture_id}. No real money moved.</p>
+                  ) : (
+                    <button className="button primary" onClick={pay} disabled={!!busy || !view.checkout.allowed}>
+                      {busy === 'pay' ? 'Starting payment…'
+                        : view.checkout.allowed
+                          ? `${tx.status === 'ORDER_CREATED' ? 'Continue paying' : 'Pay vendor'} ${money(tx.amount, currency)}`
+                          : 'Pay vendor'}
+                    </button>
+                  )}
+                  <p className="note">
+                    {gateway.sentence} Payment orders created for this purchase: <strong data-testid="orders-created">{view.checkout.orders_created}</strong>.
+                  </p>
+                </section>
+              )}
 
               {canResolve && (
-                <div className={`resolve ${check?.revision_allowed ? 'two' : ''}`}>
-                  <form className="card" onSubmit={submitInvoice}>
+                <section className="resolve">
+                  <form onSubmit={submitInvoice}>
                     <h2>{check ? 'The vendor sent a corrected invoice' : "Enter the vendor's invoice"}</h2>
-                    <p className="muted">Enter it exactly as written. PayPilot checks it against your approval again.</p>
-                    <div className="grid2">
+                    <p className="note">Type it exactly as written. PayPilot checks it against your approval again. Leave a field empty if the invoice doesn't state it.</p>
+                    <div className="fields">
                       <label>Invoice number
-                        <input value={invoiceForm.invoice_number} placeholder="e.g. INV-3302-B"
+                        <input value={invoiceForm.invoice_number} placeholder="INV-3302-B"
                           onChange={e => setInvoiceForm({ ...invoiceForm, invoice_number: e.target.value })} />
                       </label>
                       <label>Quote reference
-                        <input value={invoiceForm.quote_reference} placeholder={current?.quote_reference ? `e.g. ${current.quote_reference}` : ''}
+                        <input value={invoiceForm.quote_reference} placeholder={current?.quote_reference || ''}
                           onChange={e => setInvoiceForm({ ...invoiceForm, quote_reference: e.target.value })} />
                       </label>
                       <label>Currency
@@ -423,81 +420,52 @@ export default function App() {
                         </select>
                       </label>
                       <label>Total
-                        <input inputMode="decimal" value={invoiceForm.amount} placeholder="e.g. 480.00"
+                        <input inputMode="decimal" value={invoiceForm.amount} placeholder="480.00"
                           onChange={e => setInvoiceForm({ ...invoiceForm, amount: e.target.value })} />
                       </label>
                       {current?.payee && (
-                        <label className="span2">Pay to
-                          <input value={invoiceForm.payee} placeholder={`e.g. ${current.payee}`}
+                        <label className="wide">Pay to
+                          <input value={invoiceForm.payee} placeholder={current.payee}
                             onChange={e => setInvoiceForm({ ...invoiceForm, payee: e.target.value })} />
                         </label>
                       )}
                     </div>
-                    <p className="hint">Leave a field empty if the invoice doesn't state it.</p>
-                    <button className="button secondary" disabled={!!busy}>
-                      {busy === 'invoice' ? <Loader2 className="spin" size={15} /> : <FileText size={15} aria-hidden />}
-                      Check invoice
-                    </button>
+                    <button className="button secondary" disabled={!!busy}>Check invoice</button>
                   </form>
 
                   {check?.revision_allowed && (
-                    <form className="card" onSubmit={submitRevision}>
+                    <form onSubmit={submitRevision}>
                       <h2>The new amount is legitimate</h2>
-                      <p className="muted">
-                        Only do this after confirming the change with the vendor. Your original
+                      <p className="note">
+                        Only after confirming the change with the vendor. The original
                         {original && <> {money(original.amount, currency)} approval by {original.approved_by}</>} stays on record.
-                        Names are self-reported: this demo has no login.
+                        Names are self-reported because this demo has no login.
                       </p>
-                      <label>Type the new total exactly
-                        <input required inputMode="decimal" value={revisionForm.amount}
-                          onChange={e => setRevisionForm({ ...revisionForm, amount: e.target.value })} />
-                      </label>
-                      <label>Your name (self-reported)
-                        <input required minLength={2} value={revisionForm.approved_by}
-                          onChange={e => setRevisionForm({ ...revisionForm, approved_by: e.target.value })} />
-                      </label>
-                      <label>Why is the change legitimate?
-                        <textarea required minLength={10} rows={2} value={revisionForm.reason}
-                          placeholder="e.g. Confirmed by phone: we added lamination"
-                          onChange={e => setRevisionForm({ ...revisionForm, reason: e.target.value })} />
-                      </label>
-                      <button className="button warn" disabled={!!busy}>
-                        Approve the new amount
-                      </button>
+                      <div className="fields single">
+                        <label>Type the new total exactly
+                          <input required inputMode="decimal" value={revisionForm.amount}
+                            onChange={e => setRevisionForm({ ...revisionForm, amount: e.target.value })} />
+                        </label>
+                        <label>Your name (self-reported)
+                          <input required minLength={2} value={revisionForm.approved_by}
+                            onChange={e => setRevisionForm({ ...revisionForm, approved_by: e.target.value })} />
+                        </label>
+                        <label>Why is the change legitimate?
+                          <textarea required minLength={10} rows={2} value={revisionForm.reason}
+                            placeholder="Confirmed by phone: we added lamination"
+                            onChange={e => setRevisionForm({ ...revisionForm, reason: e.target.value })} />
+                        </label>
+                      </div>
+                      <button className="button secondary" disabled={!!busy}>Approve the new amount</button>
                     </form>
                   )}
-                </div>
+                </section>
               )}
             </section>
 
             <aside className="side-col">
-              {tx && (
-                <div className={`card decision ${decision.tone}`}>
-                  <p className="eyebrow">Checkout decision</p>
-                  <h2><decision.icon size={18} aria-hidden /> {decision.title}</h2>
-                  {!paid && !view.checkout.allowed && (
-                    <ul className="reasons">
-                      {view.checkout.reasons.map(reason => <li key={reason}>{reason}</li>)}
-                    </ul>
-                  )}
-                  {paid ? (
-                    <p className="paid-note"><CheckCircle2 size={16} aria-hidden /> Capture {tx.paypal_capture_id}</p>
-                  ) : (
-                    <button className="button primary" onClick={pay} disabled={!!busy || !view.checkout.allowed}>
-                      {busy === 'pay' ? <Loader2 className="spin" size={16} /> : <CreditCard size={16} aria-hidden />}
-                      {view.checkout.allowed
-                        ? `${tx.status === 'ORDER_CREATED' ? 'Continue' : 'Pay vendor'} ${money(tx.amount, currency)}`
-                        : 'Checkout on hold'}
-                    </button>
-                  )}
-                  <p className="muted small">
-                    {gateway.sentence} Payment orders created: <strong data-testid="orders-created">{view.checkout.orders_created}</strong>
-                  </p>
-                </div>
-              )}
-
               {quote && (
-                <div className="card">
+                <section>
                   <h2>What you approved</h2>
                   <dl className="facts">
                     <div><dt>Vendor</dt><dd>{quote.supplier_name}</dd></div>
@@ -509,17 +477,17 @@ export default function App() {
                   <ol className="approvals">
                     {approvals.map(a => (
                       <li key={a.id} className={a.kind.toLowerCase()}>
-                        <strong>{a.kind === 'ORIGINAL' ? 'Original approval' : 'Approved change'}: {money(a.amount, a.currency)}</strong>
-                        <span>{a.approved_by} (self-reported){a.previous_amount ? ` · was ${money(a.previous_amount, a.currency)}` : ''}</span>
-                        {a.reason && <span className="muted">“{a.reason}”</span>}
+                        <span className="approval-amount">{money(a.amount, a.currency)}</span>
+                        <span>{a.kind === 'ORIGINAL' ? 'Original approval' : `Approved change from ${money(a.previous_amount, a.currency)}`} by {a.approved_by}, self-reported</span>
+                        {a.reason && <span className="quiet-text">“{a.reason}”</span>}
                       </li>
                     ))}
                   </ol>
-                </div>
+                </section>
               )}
 
-              <div className="card">
-                <h2><History size={17} aria-hidden /> Decision history</h2>
+              <section>
+                <h2>History</h2>
                 <ol className="timeline">
                   {[...view.events].reverse().map(event => (
                     <li key={event.id} className={`ev-${event.event_type.toLowerCase()}`}>
@@ -530,19 +498,18 @@ export default function App() {
                     </li>
                   ))}
                 </ol>
-              </div>
+              </section>
             </aside>
           </div>
         )}
 
         <footer className="limits">
-          <strong>What PayPilot can't do.</strong> It compares an invoice with what you approved;
-          it cannot tell whether a vendor is honest, and a matching invoice can still be fraudulent.
-          There is no login, so approver names are self-reported, not verified. Payments are simulated:
-          {paymentMode === 'paypal_sandbox'
-            ? " PayPal Sandbox sends them to PayPilot's test merchant account, not to the vendor."
-            : ' this demo uses a built-in stand-in for PayPal, so no account or money is involved.'}
-          {' '}Each visitor gets a private copy of the fictional demo cases.
+          <h2>What PayPilot can't do</h2>
+          <p>
+            It compares an invoice with what you approved. It can't tell whether a vendor is honest,
+            and a matching invoice can still be fraudulent. There is no login, so approver names are
+            self-reported. {gateway.sentence} Each visitor gets a private copy of the fictional cases.
+          </p>
         </footer>
       </main>
     </div>

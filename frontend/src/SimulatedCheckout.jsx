@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { CircleAlert, CreditCard, Loader2 } from 'lucide-react'
 import { api, money } from './api'
 
 // Stand-in for PayPal's approval page when PAYMENT_MODE=simulated.
@@ -34,12 +33,11 @@ export default function SimulatedCheckout() {
     <div className="sim-page">
       <div className="sim-card" role="main">
         <p className="sim-banner">
-          <CircleAlert size={18} aria-hidden />
-          Simulated checkout: this is not PayPal. No account, no card and no money are involved.
+          Simulated checkout. This is not PayPal: no account, card or money is involved.
         </p>
         <h1>Approve this payment?</h1>
         {error && <p className="alert error">{error}</p>}
-        {!order && !error && <p className="muted"><Loader2 className="spin" size={16} /> Loading…</p>}
+        {!order && !error && <p className="muted">Loading…</p>}
         {order && (
           <>
             <p className="sim-amount">{money(order.amount, order.currency)}</p>
@@ -51,9 +49,9 @@ export default function SimulatedCheckout() {
             {order.status === 'CREATED' || order.status === 'APPROVED' ? (
               <div className="sim-actions">
                 <button className="button primary" disabled={busy} onClick={() => decide('approve')}>
-                  <CreditCard size={16} aria-hidden /> Approve simulated payment
+                  Approve simulated payment
                 </button>
-                <button className="button ghost" disabled={busy} onClick={() => decide('cancel')}>
+                <button className="button quiet" disabled={busy} onClick={() => decide('cancel')}>
                   Cancel and return
                 </button>
               </div>
