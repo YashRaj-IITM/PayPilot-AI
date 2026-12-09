@@ -48,8 +48,8 @@ const caseLabel = title => {
   return label ? label.charAt(0).toUpperCase() + label.slice(1) : 'Case'
 }
 
-const caseStatus = item => {
-  if (item.transaction_status === 'COMPLETED') return ['Paid', 'ok']
+const caseStatus = (item, paidWord = 'Paid') => {
+  if (item.transaction_status === 'COMPLETED') return [paidWord, 'ok']
   if (item.transaction_status === 'NEEDS_REVIEW') return ['Needs review', 'hold']
   if (item.transaction_status === 'ORDER_CREATED' || item.transaction_status === 'ORDER_PENDING')
     return ['Payment started', 'neutral']
@@ -291,7 +291,9 @@ export default function App() {
   const payLabel = amount => `Pay ${money(amount, currency)}${simulated ? ' (simulated)' : ' with PayPal Sandbox'}`
 
   const status = paid
-    ? { tone: 'ok', word: 'Paid', mark: '✓', line: 'Simulated payment complete. No real money moved.' }
+    ? { tone: 'ok', word: simulated ? 'Paid (simulated)' : 'Paid (Sandbox)', mark: '✓',
+        line: simulated ? 'Simulated payment complete. No real money moved.'
+          : 'PayPal Sandbox payment complete. Test money only; no real money moved.' }
     : view?.checkout?.allowed
       ? { tone: 'ok', word: 'Ready to pay', mark: '✓', line: 'The invoice matches what you approved.' }
       : { tone: 'hold', word: 'On hold', mark: '‖', line: check?.status === 'HOLD'
@@ -303,7 +305,7 @@ export default function App() {
     CHECKOUT_HELD: 'Payment blocked', REVISION_APPROVED: 'Change approved',
     ORDER_CREATED: 'Checkout started', ORDER_REUSED: 'Checkout resumed',
     ORDER_ABANDONED: 'Order expired', CHECKOUT_PENDING: 'Pending',
-    PAYMENT_CAPTURED: 'Paid', CAPTURE_MISMATCH: 'Needs review',
+    PAYMENT_CAPTURED: simulated ? 'Paid (simulated)' : 'Paid (Sandbox)', CAPTURE_MISMATCH: 'Needs review',
   }[type] || 'Update')
 
   const timeOf = iso => new Date(iso).toLocaleString([], {
@@ -339,7 +341,7 @@ export default function App() {
       {cases.length > 0 && (
         <nav className="cases" aria-label="Try a case">
           {cases.map(item => {
-            const [label, tone] = caseStatus(item)
+            const [label, tone] = caseStatus(item, simulated ? 'Paid (simulated)' : 'Paid (Sandbox)')
             const active = item.id === caseId
             return (
               <button key={item.id} className={`case-tab ${active ? 'active' : ''}`}
@@ -449,7 +451,7 @@ export default function App() {
               )}
               {paid && (
                 <div className="verdict ok" role="status">
-                  <p className="insight">Simulated payment complete. No real money moved.</p>
+                  <p className="insight">{simulated ? 'Simulated payment complete.' : 'PayPal Sandbox payment complete.'} No real money moved.</p>
                   <p className="verdict-next">The amount confirmed at checkout matched your approval.</p>
                 </div>
               )}
@@ -494,7 +496,7 @@ export default function App() {
                 )}
                 <p className={`orders-evidence ${view.checkout.orders_created === 0 ? 'zero' : ''}`}>
                   <strong data-testid="orders-created">{view.checkout.orders_created}</strong>
-                  <span>payment order{view.checkout.orders_created === 1 ? '' : 's'} created{view.checkout.orders_created === 0 && !paid ? '. Nothing can be charged.' : ''}</span>
+                  <span>payment order{view.checkout.orders_created === 1 ? '' : 's'} created for this purchase</span>
                 </p>
                 <p className="decision-meta">{gateway.sentence}</p>
               </section>
