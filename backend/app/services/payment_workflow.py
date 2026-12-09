@@ -3,7 +3,10 @@
 Routes and the demo seed both go through these functions, so the decision
 history for the demo cases is produced by the same code a judge exercises.
 """
+import re
 from decimal import Decimal, InvalidOperation
+
+from sqlalchemy import update
 
 from app import db
 from app.models.procurement import ProcurementRequest, SupplierQuote, PaymentTransaction
@@ -34,16 +37,27 @@ def _clean(value, field, max_len, required=False, min_len=1):
     return text
 
 
+# Plain amounts only: 480, 480.5, 480.00, 1,480.00 or $480. No exponents,
+# underscores, non-ASCII digits, odd commas or more than two decimals, so
+# "exact" comparison really is exact.
+_AMOUNT = re.compile(r"^\$?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?$")
+
+
 def _money_or_none(value, field):
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, (str, int, float, Decimal)):
         raise WorkflowError(f"{field} must be a number.")
+    text = value.strip() if isinstance(value, str) else str(value)
+    if not _AMOUNT.match(text):
+        raise WorkflowError(
+            f"{field} must be a plain amount with at most two decimals, like 480 or 480.00."
+        )
     try:
-        amount = Decimal(str(value).strip().replace(",", ""))
+        amount = Decimal(text.lstrip("$").replace(",", ""))
     except (InvalidOperation, ValueError):
         raise WorkflowError(f"{field} must be a number.")
-    if not amount.is_finite() or amount <= 0:
+    if amount <= 0:
         raise WorkflowError(f"{field} must be greater than zero.")
     if amount > Decimal("10000000"):
         raise WorkflowError(f"{field} is too large.")
@@ -107,13 +121,22 @@ def active_transaction(procurement):
 
 
 def orders_created_count(transaction):
-    return (DecisionEvent.query
-            .filter_by(transaction_id=transaction.id, event_type="ORDER_CREATED")
-            .count())
+    events = (DecisionEvent.query
+              .filter_by(transaction_id=transaction.id, event_type="ORDER_CREATED")
+              .all())
+    return len({(e.data or {}).get("paypal_order_id") or e.id for e in events})
+
+
+LEGACY_APPROVAL = (
+    "This payment was approved before invoice checks existed, so there is no "
+    "approval record to compare against. Create a new request for it."
+)
 
 
 def check_invoice(transaction, invoice):
     approval = current_approval(transaction)
+    if approval is None:
+        raise WorkflowError(LEGACY_APPROVAL, status=409)
     procurement = db.session.get(ProcurementRequest, transaction.procurement_id)
     return compare_invoice(
         approved={
@@ -157,6 +180,19 @@ def approve_quote(procurement, quote_id, approved_by, reason=None):
 
     if active_transaction(procurement):
         raise WorkflowError("An approved or active payment already exists.", status=409)
+
+    # Claim the request atomically so two simultaneous approvals cannot both
+    # create a payment.
+    claimed = db.session.execute(
+        update(ProcurementRequest)
+        .where(ProcurementRequest.id == procurement.id,
+               ProcurementRequest.status.in_(APPROVABLE_PROCUREMENT_STATUSES))
+        .values(status="APPROVED")
+    ).rowcount
+    if claimed != 1:
+        db.session.rollback()
+        raise WorkflowError("This request has just been approved by someone else.",
+                            status=409)
 
     transaction = PaymentTransaction(
         procurement_id=procurement.id,
@@ -210,6 +246,9 @@ def receive_invoice(transaction, data, entered_by=None):
     if currency is not None and (len(currency) != 3 or not currency.isalpha()):
         raise WorkflowError("Currency must be a three-letter code such as USD.")
 
+    if current_approval(transaction) is None:
+        raise WorkflowError(LEGACY_APPROVAL, status=409)
+
     invoice = Invoice(
         procurement_id=transaction.procurement_id,
         transaction_id=transaction.id,
@@ -221,6 +260,20 @@ def receive_invoice(transaction, data, entered_by=None):
     )
     db.session.add(invoice)
     db.session.flush()
+
+    # Re-check inside this write: if checkout was claimed meanwhile, refuse.
+    still_open = db.session.execute(
+        update(PaymentTransaction)
+        .where(PaymentTransaction.id == transaction.id,
+               PaymentTransaction.status == "APPROVED")
+        .values(status="APPROVED")
+    ).rowcount
+    if still_open != 1:
+        db.session.rollback()
+        raise WorkflowError(
+            "Checkout started while this invoice was being entered, so it was not "
+            "attached. Refresh the page.", status=409,
+        )
 
     previous = (Invoice.query
                 .filter(Invoice.transaction_id == transaction.id, Invoice.id != invoice.id)
@@ -292,6 +345,23 @@ def approve_revision(transaction, invoice_id, approved_by, reason, typed_amount)
         )
 
     previous = current_approval(transaction)
+
+    # Change the amount only if checkout has not started and nobody else
+    # changed it first.
+    changed = db.session.execute(
+        update(PaymentTransaction)
+        .where(PaymentTransaction.id == transaction.id,
+               PaymentTransaction.status == "APPROVED",
+               PaymentTransaction.amount == previous.amount)
+        .values(amount=invoice.amount)
+    ).rowcount
+    if changed != 1:
+        db.session.rollback()
+        raise WorkflowError(
+            "Checkout started or the approval changed while you were approving. "
+            "Nothing was approved. Refresh the page.", status=409,
+        )
+
     revision = ApprovalRecord(
         procurement_id=procurement.id,
         transaction_id=transaction.id,
@@ -306,14 +376,15 @@ def approve_revision(transaction, invoice_id, approved_by, reason, typed_amount)
         previous_amount=previous.amount,
     )
     db.session.add(revision)
-    transaction.amount = invoice.amount
 
+    db.session.refresh(transaction)
     original = original_approval(transaction)
     record_event(
         procurement.id, "REVISION_APPROVED",
         f"{approved_by} approved a change from {format_money(previous.amount)} to "
         f"{format_money(invoice.amount)} for invoice "
-        f"{invoice.invoice_number or '#' + str(invoice.id)}. Reason: {reason} "
+        f"{invoice.invoice_number or '#' + str(invoice.id)}. Reason: "
+        f"{reason if reason.endswith(('.', '!', '?')) else reason + '.'} "
         f"The original {format_money(original.amount)} approval by "
         f"{original.approved_by} stays on record.",
         transaction_id=transaction.id, actor=approved_by,
@@ -331,22 +402,25 @@ def evaluate_checkout(transaction):
     reasons = []
     invoice = latest_invoice(transaction)
     check = None
+    original = original_approval(transaction)
+    approval = current_approval(transaction)
 
-    if invoice is None:
+    if transaction.status == "NEEDS_REVIEW":
+        reasons.append("A payment was captured for a different amount than approved. "
+                       "It needs manual review.")
+    if approval is None:
+        reasons.append(LEGACY_APPROVAL)
+    elif invoice is None:
         reasons.append("No invoice has been received for this approval yet.")
     else:
         check = check_invoice(transaction, invoice)
         if check["status"] != MATCH:
             reasons.append(check["headline"])
 
-    original = original_approval(transaction)
-    approval = current_approval(transaction)
     quote = db.session.get(SupplierQuote, transaction.quote_id)
     procurement = db.session.get(ProcurementRequest, transaction.procurement_id)
 
-    if original is None or approval is None:
-        reasons.append("There is no recorded approval for this payment.")
-    else:
+    if original is not None and approval is not None:
         if quote is None or Decimal(str(quote.total_price)) != Decimal(str(original.amount)):
             reasons.append("The approved quote was changed after approval.")
         if Decimal(str(transaction.amount)) != Decimal(str(approval.amount)):

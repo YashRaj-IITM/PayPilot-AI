@@ -92,8 +92,12 @@ class FakePayPal:
         return copy.deepcopy(order)
 
     def get_order(self, order_id):
-        self.get_calls.append(order_id)
-        behaviour = self.get_behaviour.pop(0) if self.get_behaviour else None
+        with self._lock:
+            self.get_calls.append(order_id)
+        with self._lock:
+            behaviour = self.get_behaviour.pop(0) if self.get_behaviour else None
+        if behaviour == "slow":
+            time.sleep(0.6)
         if behaviour == "unknown":
             raise PayPalUnknownOutcome("Timed out")
         if order_id not in self.orders:

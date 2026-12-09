@@ -92,6 +92,9 @@ cd backend && python -m pytest -v
 
 Every test uses its own temporary database. Test files are labelled by what they exercise:
 
+- `test_review_regressions_mocked_paypal.py` reproduces the issues an
+  independent code review found (race conditions, a timeout followed by a
+  refusal, odd amounts, a mismatched capture) and checks they stay fixed.
 - `test_simulated_checkout.py` covers the built-in simulated checkout, the
   automatic return links and serving the frontend from Flask.
 - `*_mocked_paypal.py` replaces PayPal with an in-process fake. These tests cover:

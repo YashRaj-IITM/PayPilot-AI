@@ -10,9 +10,12 @@ procurement_bp = Blueprint("procurement", __name__)
 def parse_money(value):
     try:
         amount = Decimal(str(value))
-        if not amount.is_finite() or amount <= 0:
+        if not amount.is_finite():
+            raise ValueError("Amount must be a number.")
+        amount = amount.quantize(Decimal("0.01"))
+        if amount <= 0:
             raise ValueError("Amount must be positive.")
-        return amount.quantize(Decimal("0.01"))
+        return amount
     except (InvalidOperation, ValueError, TypeError):
         raise ValueError("Enter a valid positive monetary amount.")
 

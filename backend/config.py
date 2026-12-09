@@ -37,8 +37,9 @@ class Config:
     DEMO_MODE = _env_flag("PAYPILOT_DEMO_MODE")
 
     # How long a checkout attempt counts as "in progress" before a retry may
-    # ask PayPal again with the same request ID (PayPal timeout is 30 s).
-    CHECKOUT_PENDING_SECONDS = int(os.getenv("CHECKOUT_PENDING_SECONDS", "45"))
+    # ask PayPal again with the same request ID. Longer than the worst case of
+    # one attempt: a 30 s token call plus a 30 s order call.
+    CHECKOUT_PENDING_SECONDS = int(os.getenv("CHECKOUT_PENDING_SECONDS", "90"))
 
     # "paypal_sandbox": real PayPal Sandbox checkout.
     # "simulated": an in-app stand-in so anyone can finish the flow without a

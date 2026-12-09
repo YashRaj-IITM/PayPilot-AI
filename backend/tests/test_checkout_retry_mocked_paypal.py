@@ -47,9 +47,9 @@ def test_duplicate_clicks_create_one_order(app, make_case, fake_paypal):
     for t in threads:
         t.join()
 
-    codes = sorted(code for code, _ in results)
-    assert codes == [201, 409], results
-    assert next(b for c, b in results if c == 409)["pending"] is True
+    codes = [code for code, _ in results]
+    assert codes.count(201) == 1 and set(codes) <= {200, 201, 409}, results
+    assert all(b.get("pending") for c, b in results if c == 409)
     assert len(fake_paypal.create_calls) == 1
     assert fake_paypal.distinct_orders == 1
 

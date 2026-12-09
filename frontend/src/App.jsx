@@ -7,8 +7,14 @@ import { api, money, storage } from './api'
 
 const CASE_KEY = 'paypilot.case'
 const GATEWAY = {
-  simulated: { pill: 'Simulated checkout · no PayPal account needed', name: 'simulated checkout (no PayPal account or money)' },
-  paypal_sandbox: { pill: 'PayPal Sandbox', name: 'PayPal Sandbox' },
+  simulated: {
+    pill: 'Simulated checkout · no PayPal account needed',
+    sentence: 'Simulated vendor payment: a built-in stand-in for PayPal, so no account or money is involved.',
+  },
+  paypal_sandbox: {
+    pill: 'PayPal Sandbox',
+    sentence: "Simulated vendor payment through PayPal Sandbox: test money goes to PayPilot's Sandbox account, not the vendor.",
+  },
 }
 // Handled once per page load and shared by every effect run, so React's
 // development double-mount cannot capture twice or lose the result message.
@@ -47,6 +53,7 @@ const caseLabel = title => {
 
 const caseChip = item => {
   if (item.transaction_status === 'COMPLETED') return ['Paid', 'paid']
+  if (item.transaction_status === 'NEEDS_REVIEW') return ['Needs review', 'hold']
   if (item.transaction_status === 'ORDER_CREATED' || item.transaction_status === 'ORDER_PENDING')
     return ['Payment started', 'started']
   if (item.check_status === 'HOLD') return ['On hold', 'hold']
@@ -172,7 +179,7 @@ export default function App() {
   const original = approvals.find(a => a.kind === 'ORIGINAL')
   const current = approvals[approvals.length - 1]
   const invoice = view?.latest_invoice
-  const canResolve = tx?.status === 'APPROVED' && check?.status === 'HOLD'
+  const canResolve = tx?.status === 'APPROVED' && check?.status !== 'MATCH'
   const quote = view?.approved_quote
   const gateway = GATEWAY[paymentMode] || GATEWAY.simulated
 
@@ -342,9 +349,9 @@ export default function App() {
               </div>
 
               {canResolve && (
-                <div className={`resolve ${check.revision_allowed ? 'two' : ''}`}>
+                <div className={`resolve ${check?.revision_allowed ? 'two' : ''}`}>
                   <form className="card" onSubmit={submitInvoice}>
-                    <h2>The vendor sent a corrected invoice</h2>
+                    <h2>{check ? 'The vendor sent a corrected invoice' : "Enter the vendor's invoice"}</h2>
                     <p className="muted">Enter it exactly as written. PayPilot checks it against your approval again.</p>
                     <div className="grid2">
                       <label>Invoice number
@@ -359,6 +366,9 @@ export default function App() {
                         <select value={invoiceForm.currency}
                           onChange={e => setInvoiceForm({ ...invoiceForm, currency: e.target.value })}>
                           <option value="USD">USD</option>
+                          <option value="EUR">EUR</option>
+                          <option value="GBP">GBP</option>
+                          <option value="INR">INR</option>
                           <option value="">Not stated</option>
                         </select>
                       </label>
@@ -374,7 +384,7 @@ export default function App() {
                     </button>
                   </form>
 
-                  {check.revision_allowed && (
+                  {check?.revision_allowed && (
                     <form className="card" onSubmit={submitRevision}>
                       <h2>The new amount is legitimate</h2>
                       <p className="muted">
@@ -383,7 +393,6 @@ export default function App() {
                       </p>
                       <label>Type the new total exactly
                         <input required inputMode="decimal" value={revisionForm.amount}
-                          placeholder={invoice?.amount ? Number(invoice.amount).toFixed(2) : ''}
                           onChange={e => setRevisionForm({ ...revisionForm, amount: e.target.value })} />
                       </label>
                       <label>Your name
@@ -396,7 +405,7 @@ export default function App() {
                           onChange={e => setRevisionForm({ ...revisionForm, reason: e.target.value })} />
                       </label>
                       <button className="button warn" disabled={!!busy}>
-                        Approve {invoice?.amount ? money(invoice.amount, currency) : 'new amount'}
+                        Approve the new amount
                       </button>
                     </form>
                   )}
@@ -408,8 +417,8 @@ export default function App() {
                   <div>
                     <h2>Payment</h2>
                     <p className="muted">
-                      Simulated vendor payment through {gateway.name}. Payment orders created
-                      for this purchase: <strong data-testid="orders-created">{view.checkout.orders_created}</strong>
+                      {gateway.sentence} Payment orders created for this
+                      purchase: <strong data-testid="orders-created">{view.checkout.orders_created}</strong>
                     </p>
                     {!view.checkout.allowed && tx.status !== 'COMPLETED' && (
                       <ul className="reasons">
