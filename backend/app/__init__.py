@@ -1,4 +1,6 @@
-from flask import Flask
+import os
+
+from flask import Flask, abort, send_from_directory
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import inspect, text
@@ -68,4 +70,24 @@ def create_app(test_config=None):
     from app.services.demo_seed import register_cli
     register_cli(app)
 
+    _serve_frontend(app)
+
     return app
+
+
+def _serve_frontend(app):
+    """Serve the built React app from the same origin as the API, so one
+    service is enough for a public demo. Skipped when there is no build."""
+    dist = app.config.get("FRONTEND_DIST")
+    if not dist or not os.path.isfile(os.path.join(dist, "index.html")):
+        return
+
+    @app.route("/", defaults={"path": ""})
+    @app.route("/<path:path>")
+    def frontend(path):
+        if path.startswith("api/"):
+            abort(404)
+        if path and os.path.isfile(os.path.join(dist, path)):
+            return send_from_directory(dist, path)
+        # Client-side routes such as /payment/success and /simulated-checkout
+        return send_from_directory(dist, "index.html")

@@ -61,7 +61,9 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .empty { padding: 40px; text-align: center; color: var(--muted); display: flex; gap: 10px; justify-content: center; }
 
 .layout { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); gap: 18px; align-items: start; }
-.main-col, .side-col { display: grid; gap: 18px; }
+.main-col, .side-col { display: grid; gap: 18px; min-width: 0; }
+.card { min-width: 0; }
+.compare th, .compare td { overflow-wrap: anywhere; }
 .card { background: #fff; border: 1px solid var(--border); border-radius: 16px; padding: 20px 22px; }
 .card h1 { margin: 2px 0 0; font: 800 26px 'Plus Jakarta Sans', sans-serif; letter-spacing: -.6px; }
 .card h2 { margin: 0 0 6px; font-size: 16px; display: flex; align-items: center; gap: 7px; }
@@ -137,7 +139,18 @@ textarea { resize: vertical; }
 }
 @media (max-width: 560px) {
   .grid2 { grid-template-columns: 1fr; }
+  .card { padding: 16px; }
+  .compare th, .compare td { padding: 9px 6px; }
+  .pill { font-size: 11px; }
   .topbar { padding: 12px 16px; }
   .content { padding: 16px; }
   .compare { font-size: 13px; }
 }
+
+.sim-page { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #eef0f6; }
+.sim-card { width: min(520px, 100%); background: #fff; border: 1px solid var(--border); border-radius: 18px; padding: 26px; display: grid; gap: 12px; }
+.sim-card h1 { margin: 0; font: 800 24px 'Plus Jakarta Sans', sans-serif; }
+.sim-card p { margin: 0; }
+.sim-banner { display: flex; gap: 8px; align-items: flex-start; padding: 11px 13px; border-radius: 10px; color: var(--amber); background: var(--amber-bg); font-weight: 700; font-size: 14px; }
+.sim-amount { font: 800 34px 'Plus Jakarta Sans', sans-serif; }
+.sim-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }

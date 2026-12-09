@@ -7,7 +7,8 @@ from app.models.procurement import (
 from app.models.payment_safety import (
     ApprovalRecord,
     Invoice,
-    DecisionEvent
+    DecisionEvent,
+    SimulatedOrder
 )
 
 __all__ = [
@@ -17,5 +18,6 @@ __all__ = [
     "PaymentTransaction",
     "ApprovalRecord",
     "Invoice",
-    "DecisionEvent"
+    "DecisionEvent",
+    "SimulatedOrder"
 ]

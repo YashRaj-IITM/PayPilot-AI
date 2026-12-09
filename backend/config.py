@@ -39,3 +39,19 @@ class Config:
     # How long a checkout attempt counts as "in progress" before a retry may
     # ask PayPal again with the same request ID (PayPal timeout is 30 s).
     CHECKOUT_PENDING_SECONDS = int(os.getenv("CHECKOUT_PENDING_SECONDS", "45"))
+
+    # "paypal_sandbox": real PayPal Sandbox checkout.
+    # "simulated": an in-app stand-in so anyone can finish the flow without a
+    # PayPal account. Defaults to Sandbox only when Sandbox keys are present.
+    PAYMENT_MODE = os.getenv("PAYMENT_MODE") or (
+        "paypal_sandbox"
+        if os.getenv("PAYPAL_CLIENT_ID") and os.getenv("PAYPAL_CLIENT_SECRET")
+        else "simulated"
+    )
+
+    # Public address of the web app, used for PayPal return links. Optional:
+    # when unset it is taken from the browser's Origin header.
+    FRONTEND_URL = os.getenv("FRONTEND_URL", "")
+
+    # Built frontend served by Flask in a single-service deployment.
+    FRONTEND_DIST = os.getenv("FRONTEND_DIST", str(PROJECT_ROOT / "frontend" / "dist"))

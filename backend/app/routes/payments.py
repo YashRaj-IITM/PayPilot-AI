@@ -11,6 +11,7 @@ from app.models.procurement import (
     SupplierQuote,
     PaymentTransaction,
 )
+from app.services.checkout_urls import checkout_urls
 from app.services.invoice_check import format_money
 from app.services.payment_workflow import (
     WorkflowError,
@@ -27,6 +28,23 @@ from app.services.paypal_service import (
 )
 
 payments_bp = Blueprint("payments", __name__)
+
+
+def _simulated():
+    return current_app.config.get("PAYMENT_MODE") == "simulated"
+
+
+def _gateway():
+    """PayPal Sandbox, or the in-app simulated checkout. Names are looked up
+    at call time so tests can replace the PayPal functions."""
+    if _simulated():
+        from app.services import simulated_checkout as sim
+        return sim.create_order, sim.get_order, sim.capture_order
+    return create_order, get_order, capture_order
+
+
+def _gateway_label():
+    return "simulated checkout" if _simulated() else "PayPal Sandbox"
 
 REUSABLE_ORDER_STATUSES = {"CREATED", "PAYER_ACTION_REQUIRED", "SAVED"}
 
@@ -85,7 +103,8 @@ def _order_response(transaction, status_code, message, reused=False):
         "currency": transaction.currency,
         "status": transaction.status,
         "reused_existing_order": reused,
-        "payment_label": "Simulated vendor payment (PayPal Sandbox)",
+        "payment_mode": current_app.config.get("PAYMENT_MODE"),
+        "payment_label": f"Simulated vendor payment ({_gateway_label()})",
     }), status_code
 
 
@@ -137,11 +156,12 @@ def create_payment_order(procurement_id):
         )
 
     quote = db.session.get(SupplierQuote, transaction.quote_id)
+    gateway_create, gateway_get, _ = _gateway()
 
     # 2. An order already exists: reuse it if PayPal says it is still usable.
     if transaction.status == "ORDER_CREATED" and transaction.paypal_order_id:
         try:
-            order = get_order(transaction.paypal_order_id)
+            order = gateway_get(transaction.paypal_order_id)
         except PayPalUnknownOutcome:
             return _error(
                 "PayPal could not confirm the existing order. No new order was "
@@ -162,7 +182,7 @@ def create_payment_order(procurement_id):
             )
             db.session.commit()
             return _order_response(
-                transaction, 200, "Reusing your existing PayPal Sandbox order.",
+                transaction, 200, f"Reusing your existing {_gateway_label()} order.",
                 reused=True,
             )
         if order_status in {"APPROVED", "COMPLETED"}:
@@ -214,7 +234,7 @@ def create_payment_order(procurement_id):
     if not claimed:
         if transaction.status == "ORDER_CREATED":
             return _order_response(
-                transaction, 200, "Your PayPal Sandbox order is ready.", reused=True
+                transaction, 200, f"Your {_gateway_label()} order is ready.", reused=True
             )
         return _error(
             "Checkout is already in progress. No second order was created.",
@@ -223,13 +243,17 @@ def create_payment_order(procurement_id):
 
     # 4. Ask PayPal, always with this attempt's stable request ID.
     try:
-        result = create_order(
+        urls = checkout_urls(transaction.id)
+        result = gateway_create(
             amount=transaction.amount,
             currency=transaction.currency,
             description=quote.item_description,
             procurement_id=procurement_id,
             transaction_id=transaction.id,
             request_id=transaction.checkout_request_id,
+            return_url=urls["return_url"],
+            cancel_url=urls["cancel_url"],
+            frontend_base=urls["frontend_base"],
         )
     except PayPalUnknownOutcome:
         record_event(
@@ -271,14 +295,14 @@ def create_payment_order(procurement_id):
         procurement_id, "ORDER_CREATED",
         f"Invoice matched the approval, so a payment order was created for "
         f"{format_money(transaction.amount, transaction.currency)} "
-        f"(simulated vendor payment, PayPal Sandbox order {result['id']}).",
+        f"(simulated vendor payment, {_gateway_label()} order {result['id']}).",
         transaction_id=transaction.id,
         data={"paypal_order_id": result["id"],
               "request_id": transaction.checkout_request_id},
     )
     db.session.commit()
 
-    return _order_response(transaction, 201, "PayPal Sandbox order created.")
+    return _order_response(transaction, 201, f"{_gateway_label()} order created.")
 
 
 @payments_bp.route(
@@ -316,7 +340,8 @@ def capture_payment(transaction_id):
         return _error("An approved PayPal order is required before capture.", 409)
 
     try:
-        result = capture_order(transaction.paypal_order_id)
+        _, _, gateway_capture = _gateway()
+        result = gateway_capture(transaction.paypal_order_id)
 
         if result.get("status") != "COMPLETED":
             raise PayPalError("PayPal has not confirmed completed payment.")
@@ -361,18 +386,25 @@ def capture_payment(transaction_id):
 
         record_event(
             transaction.procurement_id, "PAYMENT_CAPTURED",
-            f"PayPal Sandbox confirmed the payment: "
-            f"{format_money(captured_amount, captured_currency)}, matching the "
-            f"approved amount (capture {capture.get('id')}). Simulated vendor "
-            "payment: the money goes to PayPilot's Sandbox merchant account, "
-            "not the vendor.",
+            (
+                f"PayPal Sandbox confirmed the payment: "
+                f"{format_money(captured_amount, captured_currency)}, matching the "
+                f"approved amount (capture {capture.get('id')}). Simulated vendor "
+                "payment: the money goes to PayPilot's Sandbox merchant account, "
+                "not the vendor."
+            ) if not _simulated() else (
+                f"Simulated checkout confirmed the payment: "
+                f"{format_money(captured_amount, captured_currency)}, matching the "
+                f"approved amount (capture {capture.get('id')}). No PayPal account "
+                "or money was involved."
+            ),
             transaction_id=transaction.id,
         )
         db.session.commit()
 
         return jsonify({
             "success": True,
-            "message": "PayPal payment captured and verified.",
+            "message": "Payment captured and verified: the confirmed amount matches your approval.",
             "transaction_id": transaction.id,
             "paypal_order_id": transaction.paypal_order_id,
             "capture_id": transaction.paypal_capture_id,

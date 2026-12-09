@@ -125,7 +125,8 @@ def get_access_token():
 
 
 def create_order(amount, currency, description, procurement_id,
-                 transaction_id=None, request_id=None):
+                 transaction_id=None, request_id=None,
+                 return_url=None, cancel_url=None, frontend_base=None):
     """Create a PayPal order.
 
     request_id is sent as PayPal-Request-Id. Pass the same value when retrying
@@ -134,20 +135,22 @@ def create_order(amount, currency, description, procurement_id,
     """
     token = get_access_token()
 
-    return_url = os.getenv(
-        "PAYPAL_RETURN_URL",
-        "http://localhost:5173/payment/success"
-    )
-    if transaction_id is not None:
-        from urllib.parse import urlencode
-        return_url = (
-            f"{return_url}?{urlencode({'transaction_id': transaction_id})}"
+    if return_url is None:
+        return_url = os.getenv(
+            "PAYPAL_RETURN_URL",
+            "http://localhost:5173/payment/success"
         )
+        if transaction_id is not None:
+            from urllib.parse import urlencode
+            return_url = (
+                f"{return_url}?{urlencode({'transaction_id': transaction_id})}"
+            )
 
-    cancel_url = os.getenv(
-        "PAYPAL_CANCEL_URL",
-        "http://localhost:5173/payment/cancel"
-    )
+    if cancel_url is None:
+        cancel_url = os.getenv(
+            "PAYPAL_CANCEL_URL",
+            "http://localhost:5173/payment/cancel"
+        )
 
     payload = {
         "intent": "CAPTURE",

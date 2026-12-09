@@ -1,7 +1,9 @@
-// Set VITE_API_URL when the backend is not on this machine, e.g.
-// VITE_API_URL=https://paypilot-api.example.com/api
+// Development: the Flask API runs on port 5000. Production build: Flask
+// serves this app, so the API is on the same origin. Override with
+// VITE_API_URL=https://paypilot-api.example.com/api if they are separate.
 export const API_BASE = (
-  import.meta.env.VITE_API_URL || 'http://127.0.0.1:5000/api'
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? 'http://127.0.0.1:5000/api' : '/api')
 ).replace(/\/$/, '')
 
 export async function api(path, { method = 'GET', body } = {}) {

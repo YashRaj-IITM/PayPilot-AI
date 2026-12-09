@@ -31,6 +31,12 @@ With demo mode on, the app opens on three fictional cases:
 
 **Reset demo** restores all three cases.
 
+**Checkout modes.** With no PayPal keys, the app uses **simulated checkout**: a
+clearly labelled stand-in for PayPal's approval page, so anyone can finish the
+whole flow without a PayPal account. It goes through the same hold, approval
+and retry code as PayPal. With Sandbox keys set, checkout goes to **PayPal
+Sandbox** instead. Set `PAYMENT_MODE` to choose explicitly.
+
 ## What it checks, and what it can't
 
 PayPilot checks three fields exactly, with no AI and no scoring:
@@ -86,6 +92,8 @@ cd backend && python -m pytest -v
 
 Every test uses its own temporary database. Test files are labelled by what they exercise:
 
+- `test_simulated_checkout.py` covers the built-in simulated checkout, the
+  automatic return links and serving the frontend from Flask.
 - `*_mocked_paypal.py` replaces PayPal with an in-process fake. These tests cover:
   - a matching invoice
   - a mismatch, which makes zero payment-order calls
@@ -103,13 +111,24 @@ Every test uses its own temporary database. Test files are labelled by what they
 
 ## Deploying (optional)
 
-- **Frontend:** build with `VITE_API_URL=https://<your-api>/api npm run build`. Your host must serve `index.html` for `/payment/success` and `/payment/cancel`.
-- **Backend:** run `gunicorn -w 1 run:app` (one worker, because SQLite and the demo seed expect a single process), and set these variables:
-  - `FRONTEND_ORIGINS=https://<your-site>`
-  - `PAYPAL_RETURN_URL=https://<your-site>/payment/success`
-  - `PAYPAL_CANCEL_URL=https://<your-site>/payment/cancel`
-  - a strong `SECRET_KEY`
-- **Database:** SQLite on many hosts is reset on restart, which is fine for the demo. Only enable `PAYPILOT_DEMO_MODE` where the database holds demo data, because **Reset demo** erases it.
+The `Dockerfile` builds the React app and serves it from Flask, so the site
+and the API are one service on one address. PayPal return links follow that
+address automatically.
+
+On Render: **New → Web Service →** connect the repo **→ Runtime: Docker**.
+Then set these environment variables:
+
+- `SECRET_KEY`: any long random string
+- `PAYPILOT_DEMO_MODE=true`
+- Sandbox keys and `PAYMENT_MODE=paypal_sandbox`, only if judges should go
+  through PayPal Sandbox. Without them, checkout is simulated.
+
+SQLite on free hosting is reset when the service restarts, which is fine for
+the demo. Only enable `PAYPILOT_DEMO_MODE` where the database holds demo data,
+because **Reset demo** erases it.
+
+If the frontend and API are hosted separately, build the frontend with
+`VITE_API_URL=https://<api>/api` and set `FRONTEND_ORIGINS=https://<site>`.
 
 ## What was built when
 
@@ -131,7 +150,8 @@ This round added:
 - the decision history
 - safe checkout retries
 - the invoice review screen, which replaces the dashboard
-- the demo cases
+- the demo cases and simulated checkout
+- one-service deployment
 - tests that use an isolated database (the old test erased the development database)
 - analysis that works without Gemini (the old analysis route never enabled approval)
 

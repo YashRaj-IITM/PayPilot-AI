@@ -4,9 +4,12 @@ import {
   Loader2, Lock, RotateCcw, ShieldCheck, TriangleAlert, X
 } from 'lucide-react'
 import { api, money, storage } from './api'
-import './App.css'
 
 const CASE_KEY = 'paypilot.case'
+const GATEWAY = {
+  simulated: { pill: 'Simulated checkout · no PayPal account needed', name: 'simulated checkout (no PayPal account or money)' },
+  paypal_sandbox: { pill: 'PayPal Sandbox', name: 'PayPal Sandbox' },
+}
 // Handled once per page load and shared by every effect run, so React's
 // development double-mount cannot capture twice or lose the result message.
 let paypalReturn = null
@@ -28,7 +31,7 @@ function handlePaypalReturn() {
   } else if (path.endsWith('/payment/cancel')) {
     window.history.replaceState({}, '', '/')
     paypalReturn = Promise.resolve({
-      notice: 'You cancelled on PayPal, so no money moved. Pay again whenever you are ready: PayPilot reuses the same order rather than creating a second one.'
+      notice: 'You cancelled the payment, so no money moved. Pay again whenever you are ready: PayPilot reuses the same order rather than creating a second one.'
     })
   } else {
     paypalReturn = Promise.resolve(null)
@@ -85,6 +88,7 @@ const shown = (field, value, currency) => {
 export default function App() {
   const [cases, setCases] = useState([])
   const [demoMode, setDemoMode] = useState(false)
+  const [paymentMode, setPaymentMode] = useState('simulated')
   const [selectedId, setSelectedId] = useState(initialCaseId)
   const [view, setView] = useState(null)
   const [busy, setBusy] = useState('')
@@ -99,6 +103,7 @@ export default function App() {
     const list = await api('/cases')
     setCases(list.cases)
     setDemoMode(list.demo_mode)
+    if (list.payment_mode) setPaymentMode(list.payment_mode)
     const target = list.cases.some(c => c.id === id) ? id : list.cases[0]?.id
     if (!target) { setView(null); return }
     if (target !== id) setSelectedId(target)
@@ -169,6 +174,7 @@ export default function App() {
   const invoice = view?.latest_invoice
   const canResolve = tx?.status === 'APPROVED' && check?.status === 'HOLD'
   const quote = view?.approved_quote
+  const gateway = GATEWAY[paymentMode] || GATEWAY.simulated
 
   function submitInvoice(event) {
     event.preventDefault()
@@ -238,7 +244,7 @@ export default function App() {
           <span>PayPilot<small>Check the invoice before you pay</small></span>
         </div>
         <div className="top-actions">
-          <span className="pill">Demo · fictional data · PayPal Sandbox</span>
+          <span className="pill">Demo · fictional data · {gateway.pill}</span>
           {demoMode && (
             <button className="button ghost" onClick={resetDemo} disabled={!!busy}>
               <RotateCcw size={15} aria-hidden /> Reset demo
@@ -402,7 +408,7 @@ export default function App() {
                   <div>
                     <h2>Payment</h2>
                     <p className="muted">
-                      Simulated vendor payment through PayPal Sandbox. Payment orders created
+                      Simulated vendor payment through {gateway.name}. Payment orders created
                       for this purchase: <strong data-testid="orders-created">{view.checkout.orders_created}</strong>
                     </p>
                     {!view.checkout.allowed && tx.status !== 'COMPLETED' && (
@@ -467,9 +473,11 @@ export default function App() {
         <footer className="limits">
           <strong>What PayPilot can't do.</strong> It compares an invoice with what you approved;
           it cannot tell whether a vendor is honest, and a matching invoice can still be fraudulent.
-          There is no login, so approver names are typed, not verified. Payments are simulated in
-          PayPal Sandbox and go to PayPilot's test merchant account, not to the vendor. All names and
-          amounts in the demo are fictional.
+          There is no login, so approver names are typed, not verified. Payments are simulated:
+          {paymentMode === 'paypal_sandbox'
+            ? " PayPal Sandbox sends them to PayPilot's test merchant account, not to the vendor."
+            : ' this demo uses a built-in stand-in for PayPal, so no account or money is involved.'}
+          {' '}All names and amounts in the demo are fictional.
         </footer>
       </main>
     </div>

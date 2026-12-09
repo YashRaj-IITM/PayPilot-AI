@@ -12,7 +12,7 @@ from app.services.paypal_service import PayPalError, PayPalUnknownOutcome
 
 
 @pytest.fixture
-def app(tmp_path, monkeypatch):
+def app(tmp_path, monkeypatch, request):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     db_path = tmp_path / "test.db"
     app = create_app({
@@ -20,6 +20,9 @@ def app(tmp_path, monkeypatch):
         "DEMO_MODE": False,
         "SQLALCHEMY_DATABASE_URI": f"sqlite:///{db_path}",
         "CHECKOUT_PENDING_SECONDS": 45,
+        "PAYMENT_MODE": "paypal_sandbox",   # PayPal functions are faked below
+        "FRONTEND_DIST": "",
+        **getattr(request, "param", {}),
     })
     with app.app_context():
         # Guard: prove the engine points at the temporary file.
@@ -58,10 +61,12 @@ class FakePayPal:
         return len(self.orders)
 
     def create_order(self, amount, currency, description, procurement_id,
-                     transaction_id=None, request_id=None):
+                     transaction_id=None, request_id=None, return_url=None,
+                     cancel_url=None, frontend_base=None):
         with self._lock:
             self.create_calls.append({"request_id": request_id, "amount": str(amount),
-                                      "currency": currency})
+                                      "currency": currency, "return_url": return_url,
+                                      "cancel_url": cancel_url})
             behaviour = self.create_behaviour.pop(0) if self.create_behaviour else None
         if behaviour == "slow":
             time.sleep(0.6)

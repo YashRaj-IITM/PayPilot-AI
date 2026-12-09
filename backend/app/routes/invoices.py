@@ -23,6 +23,7 @@ def list_cases():
     return jsonify({
         "success": True,
         "demo_mode": bool(current_app.config.get("DEMO_MODE")),
+        "payment_mode": current_app.config.get("PAYMENT_MODE"),
         "cases": [case_summary(item) for item in records],
     }), 200
 
@@ -92,3 +93,37 @@ def reset_demo():
     from app.services.demo_seed import reset_and_seed
     case_ids = reset_and_seed()
     return jsonify({"success": True, "case_ids": case_ids}), 200
+
+
+def _simulated_only():
+    if current_app.config.get("PAYMENT_MODE") != "simulated":
+        return _error("Simulated checkout is off.", 404)
+    return None
+
+
+@invoices_bp.route("/simulated-checkout/<order_id>", methods=["GET"])
+def simulated_order(order_id):
+    refusal = _simulated_only()
+    if refusal:
+        return refusal
+    from app.models.payment_safety import SimulatedOrder
+    order = db.session.get(SimulatedOrder, order_id)
+    if order is None:
+        return _error("Simulated order not found.", 404)
+    return jsonify({"success": True, "order": order.to_dict()}), 200
+
+
+@invoices_bp.route("/simulated-checkout/<order_id>/<decision>", methods=["POST"])
+def simulated_decision(order_id, decision):
+    refusal = _simulated_only()
+    if refusal:
+        return refusal
+    if decision not in {"approve", "cancel"}:
+        return _error("Unknown decision.", 404)
+    from app.services.paypal_service import PayPalError
+    from app.services.simulated_checkout import payer_decision
+    try:
+        redirect_url = payer_decision(order_id, approve=decision == "approve")
+    except PayPalError as error:
+        return _error(str(error), error.status or 400)
+    return jsonify({"success": True, "redirect": redirect_url}), 200

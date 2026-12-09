@@ -123,3 +123,28 @@ class DecisionEvent(db.Model):
             "data": self.data,
             "created_at": iso_utc(self.created_at),
         }
+
+
+class SimulatedOrder(db.Model):
+    """Orders of the in-app simulated checkout (PAYMENT_MODE=simulated)."""
+    __tablename__ = "simulated_orders"
+
+    id = db.Column(db.String(40), primary_key=True)
+    request_id = db.Column(db.String(64), unique=True, nullable=False)
+    amount = db.Column(db.Numeric(12, 2), nullable=False)
+    currency = db.Column(db.String(3), nullable=False)
+    description = db.Column(db.String(200), nullable=True)
+    status = db.Column(db.String(20), nullable=False, default="CREATED")
+    return_url = db.Column(db.String(500), nullable=False)
+    cancel_url = db.Column(db.String(500), nullable=False)
+    approve_url = db.Column(db.String(500), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "amount": str(self.amount),
+            "currency": self.currency,
+            "description": self.description,
+            "status": self.status,
+        }
