@@ -268,6 +268,16 @@ export default function App() {
     setBusy('')
   }
 
+  // Moves focus to the existing recovery section; no payment or approval action.
+  function goToResolve(event) {
+    event.preventDefault()
+    const heading = document.getElementById('resolve-title')
+    if (!heading) return
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    heading.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
+    heading.focus({ preventScroll: true })
+  }
+
   function resetDemo() {
     setRevealed({})
     run('reset', () => api('/demo/reset', { method: 'POST' }),
@@ -409,7 +419,10 @@ export default function App() {
               <dl className="figures">
                 <div><dt>Approved</dt><dd>{money(approvedAmount, currency)}</dd></div>
                 <div className={amountField && amountField.status !== 'match' ? 'flag' : ''}>
-                  <dt>Invoiced</dt><dd>{invoicedAmount != null ? money(invoicedAmount, currency) : 'Not stated'}</dd>
+                  <dt>Invoiced</dt>
+                  {invoicedAmount != null
+                    ? <dd>{money(invoicedAmount, currency)}</dd>
+                    : <dd className="text-value">Not stated</dd>}
                 </div>
                 <div className={difference ? 'flag' : ''}>
                   <dt>{difference > 0 ? 'Not approved' : 'Difference'}</dt>
@@ -438,7 +451,7 @@ export default function App() {
                     <span><i className="key covered" />{money(bar.covered, currency)} approved</span>
                     {bar.extra > 0 && <span><i className="key extra" />{money(bar.extra, currency)} not approved</span>}
                     {bar.unbilled > 0 && <span><i className="key unbilled" />{money(bar.unbilled, currency)} approved, not invoiced</span>}
-                    {bar.missing && <span><i className="key unknown" />Invoice total not stated</span>}
+                    {bar.missing && <span className="legend-missing"><i className="key unknown" />Invoice total not stated</span>}
                     {bar.unused > 0 && <span><i className="key spare" />{money(bar.unused, currency)} unused</span>}
                     {bar.overBudget && <span><i className="key line" />Over the {money(budget, currency)} budget</span>}
                   </figcaption>
@@ -510,6 +523,11 @@ export default function App() {
                   <strong data-testid="orders-created">{view.checkout.orders_created}</strong>
                   <span>payment order{view.checkout.orders_created === 1 ? '' : 's'} created for this purchase</span>
                 </p>
+                {!paid && canResolve && (
+                  <a className="resolve-link" href="#resolve-title" onClick={goToResolve}>
+                    <span>Resolve this hold</span><span aria-hidden="true" className="arrow">↓</span>
+                  </a>
+                )}
                 <p className="decision-meta">{gateway.sentence}</p>
               </section>
             )}
@@ -517,7 +535,7 @@ export default function App() {
             <div className="detail">
               {canResolve && (
                 <section className="resolve panel" aria-labelledby="resolve-title">
-                  <h2 id="resolve-title">{check ? 'Resolve the hold' : "Enter the vendor's invoice"}</h2>
+                  <h2 id="resolve-title" tabIndex={-1}>{check ? 'Resolve the hold' : "Enter the vendor's invoice"}</h2>
                   {check && (
                     <div className="choice" role="group" aria-label="How do you want to resolve it?">
                       <button type="button" className={`choice-option ${mode === 'invoice' ? 'selected' : ''}`}
@@ -576,7 +594,7 @@ export default function App() {
                           </label>
                         )}
                       </div>
-                      <button className="button secondary" disabled={!!busy}>Check invoice</button>
+                      <button className="button primary" disabled={!!busy}>Check invoice</button>
                     </form>
                   )}
                   {mode === 'revision' && canRevise && (

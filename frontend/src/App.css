@@ -4,6 +4,7 @@
 :root {
   --paper: #f6f4ef;
   --surface: #ffffff;
+  --surface-raised: #ffffff;
   --ink: #17212b;
   --ink-2: #56606b;
   --ink-3: #5f6873;
@@ -32,6 +33,7 @@
 :root[data-theme="dark"] {
   --paper: #121619;
   --surface: #1a1f24;
+  --surface-raised: #242b32;
   --ink: #eceae4;
   --ink-2: #aab2ba;
   --ink-3: #9aa3ab;
@@ -77,9 +79,26 @@ h2 { font-size: 0.9375rem; font-weight: 600; }
 .brand-mark path { stroke: var(--on-ink); stroke-width: 2.2; stroke-linecap: round; fill: none; }
 .brand-mark path.stop { stroke: var(--amber-bar); }
 .wordmark { font-size: 1.25rem; font-weight: 800; letter-spacing: -0.03em; }
-.tagline { color: var(--ink-2); font-size: 0.9375rem; }
+.tagline { color: var(--ink-2); font-size: 0.9375rem; text-wrap: balance; max-width: 46ch; }
 .masthead-meta { display: flex; gap: 16px; align-items: baseline; color: var(--ink-2); font-size: 0.875rem; white-space: nowrap; }
-.theme-select select { min-height: 36px; width: auto; padding: 6px 8px; font-size: 0.8125rem; background: var(--surface); }
+.theme-select select {
+  appearance: none; -webkit-appearance: none;
+  min-height: 36px; width: auto; padding: 6px 30px 6px 10px;
+  font-size: 0.8125rem; font-weight: 500; color: var(--ink);
+  border: 1px solid var(--field-border); border-radius: 6px;
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2317212b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: right 10px center;
+  background-size: 10px 6px;
+  background-repeat: no-repeat;
+}
+:root[data-theme="dark"] .theme-select select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23eceae4' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.theme-select select:hover { border-color: var(--ink-2); }
+@media (forced-colors: active) {
+  .theme-select select { appearance: auto; background-image: none; padding-right: 8px; }
+}
 .link-button { border: 0; background: none; padding: 8px 0; font-weight: 600; color: var(--ink);
   text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 
@@ -95,6 +114,14 @@ h2 { font-size: 0.9375rem; font-weight: 600; }
 .case-status.hold { color: var(--amber); }
 .case-status.ok { color: var(--green); }
 .case-tab.active .case-status { color: var(--on-ink); opacity: .8; }
+:root[data-theme="dark"] .case-tab.active {
+  background: var(--surface-raised); color: var(--ink);
+  box-shadow: inset 0 -3px 0 var(--ink);
+}
+:root[data-theme="dark"] .case-tab.active .case-status { opacity: 1; color: var(--ink-2); }
+:root[data-theme="dark"] .case-tab.active .case-status.hold { color: var(--amber); }
+:root[data-theme="dark"] .case-tab.active .case-status.ok { color: var(--green); }
+.case-tab:focus-visible { outline-offset: -3px; }
 
 .content { padding-top: 24px; }
 .alert { display: flex; gap: 16px; justify-content: space-between; align-items: baseline; padding: 12px 16px;
@@ -109,6 +136,14 @@ h2 { font-size: 0.9375rem; font-weight: 600; }
   grid-template-rows: auto auto auto 1fr;
   grid-template-areas: "summary decision" "summary record" "fields record" "detail record";
   gap: 20px 28px; align-items: start; }
+/* Desktop: vertical spacing comes from margins instead of row gaps, so the
+   summary can stretch to a taller checkout panel without opening a gap above
+   the field table, and the record still sits directly under the checkout. */
+@media (min-width: 1081px) {
+  .layout { row-gap: 0; }
+  .layout > .summary { align-self: stretch; }
+  .layout > .record, .layout > .fields-panel, .layout > .detail { margin-top: 20px; }
+}
 .summary { grid-area: summary; }
 .fields-panel { grid-area: fields; padding-top: 8px; padding-bottom: 8px; }
 .decision { grid-area: decision; }
@@ -125,9 +160,10 @@ h2 { font-size: 0.9375rem; font-weight: 600; }
 .figures dt { font-size: 0.8125rem; color: var(--ink-2); }
 .figures dd { margin: 2px 0 0; font-size: 1.75rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
 .figures .flag dd { color: var(--amber); }
+.figures dd.text-value { font-size: 1.25rem; line-height: 1.68; white-space: nowrap; letter-spacing: -0.01em; }
 
 .budget-bar { margin: 20px 0 0; }
-.bar { display: flex; height: 14px; border-radius: 3px; overflow: hidden; background: var(--surface); border: 1px solid var(--rule-strong); }
+.bar { display: flex; height: 18px; border-radius: 3px; overflow: hidden; background: var(--surface); border: 1px solid var(--rule-strong); }
 .seg { display: block; height: 100%; }
 .seg.covered { background: var(--ink); }
 .seg.unbilled { background: var(--surface); box-shadow: inset 0 0 0 2px var(--ink); }
@@ -140,7 +176,8 @@ h2 { font-size: 0.9375rem; font-weight: 600; }
 .key { display: inline-block; width: 14px; height: 10px; border-radius: 2px; border: 1px solid var(--rule-strong); }
 .key.covered { background: var(--ink); border-color: var(--ink); }
 .key.unbilled { background: var(--surface); border: 2px solid var(--ink); }
-.key.unknown { background: none; border: 1px dashed var(--ink-2); }
+.key.unknown { background: none; border: 1.5px dashed var(--amber); }
+.bar-legend .legend-missing { color: var(--amber); font-weight: 600; }
 .key.line { width: 3px; background: var(--error); border: 0; }
 .key.extra { background: repeating-linear-gradient(135deg, var(--amber-bar) 0 3px, var(--amber-hatch) 3px 6px); border-color: var(--amber-bar); }
 .key.spare { background: var(--surface); }
@@ -148,6 +185,9 @@ h2 { font-size: 0.9375rem; font-weight: 600; }
 .payee-compare { margin-top: 18px; display: grid; gap: 6px; }
 .payee-compare p { display: grid; grid-template-columns: 130px 1fr; gap: 12px; padding: 8px 10px; border-radius: 4px; overflow-wrap: anywhere; }
 .payee-compare .flag { background: var(--amber-wash); color: var(--amber); font-weight: 600; }
+/* Dark theme: raised charcoal with an amber rule instead of a brown fill */
+:root[data-theme="dark"] .payee-compare .flag { background: var(--surface-raised); box-shadow: inset 3px 0 0 var(--amber); }
+:root[data-theme="dark"] .alert.caution { background: var(--surface-raised); }
 .payee-label { color: var(--ink-2); font-weight: 400; }
 
 .verdict { margin: 22px 0 6px; padding-left: 16px; border-left: 3px solid; }
@@ -177,7 +217,7 @@ h2 { font-size: 0.9375rem; font-weight: 600; }
 .absent { font-style: normal; color: var(--amber); font-weight: 600; }
 
 /* Checkout decision */
-.decision { display: grid; gap: 12px; border-top: 4px solid var(--amber); }
+.decision { display: grid; gap: 12px; align-content: start; border-top: 4px solid var(--amber); }
 .decision.ready, .decision.paid { border-top-color: var(--green); }
 .decision-label { font-size: 0.8125rem; color: var(--ink-2); }
 .decision h2 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.015em; display: flex; gap: 10px; align-items: center; }
@@ -188,6 +228,13 @@ h2 { font-size: 0.9375rem; font-weight: 600; }
 .decision-line { font-size: 0.9375rem; }
 .decision-meta { font-size: 0.8125rem; color: var(--ink-2); }
 .decision .button { width: 100%; }
+.resolve-link { justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 44px;
+  color: var(--ink); font-weight: 600; font-size: 0.9375rem; text-decoration: none; }
+.resolve-link span:not(.arrow) { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.resolve-link:hover span:not(.arrow) { text-decoration-thickness: 2px; }
+#resolve-title { scroll-margin-top: 16px; }
+#resolve-title:focus { outline: none; }
+#resolve-title:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
 .orders-evidence { display: flex; align-items: baseline; gap: 10px; padding: 12px 14px; border-radius: 6px;
   background: var(--paper); border: 1px solid var(--rule); font-size: 0.875rem; }
 .orders-evidence strong { font-size: 1.75rem; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; }
@@ -241,7 +288,7 @@ textarea { resize: vertical; }
 .timeline p:not(.ev-head) { color: var(--ink-2); line-height: 1.45; }
 
 /* Invoice-first view */
-.intro { max-width: 640px; }
+.intro { max-width: 600px; margin-inline: auto; }
 .invoice-sheet { margin: 22px 0; padding: 16px 0; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); display: grid; gap: 8px; }
 .invoice-sheet div { display: grid; grid-template-columns: 110px 1fr; gap: 12px; }
 .invoice-sheet dt { color: var(--ink-2); }
@@ -249,7 +296,9 @@ textarea { resize: vertical; }
 .invoice-sheet .sheet-total { padding-top: 10px; margin-top: 4px; border-top: 1px solid var(--rule); font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
 
-.limits { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--rule-strong); max-width: 80ch; }
+.limits { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--rule-strong);
+  display: grid; grid-template-columns: minmax(0, 65fr) minmax(300px, 35fr); column-gap: 28px; }
+.limits p { max-width: 80ch; }
 .limits p { color: var(--ink-2); font-size: 0.8125rem; }
 .limits strong { color: var(--ink); }
 
@@ -265,7 +314,11 @@ textarea { resize: vertical; }
 @media (max-width: 1080px) {
   .layout { grid-template-columns: minmax(0, 1fr) minmax(260px, 300px);
     grid-template-areas: "summary decision" "fields fields" "detail detail" "record record"; }
+  .layout > .summary, .layout > .decision { align-self: stretch; }
   .record { grid-template-columns: 1fr 1fr; gap: 28px; }
+}
+@media (max-width: 1080px) {
+  .limits { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 860px) {
   .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: none;
@@ -290,6 +343,7 @@ textarea { resize: vertical; }
   .figures div:nth-child(3) { border-left: 0; padding-left: 0; }
   .figures div:nth-child(-n+2) { border-bottom: 1px solid var(--rule); }
   .figures dd { font-size: 1.375rem; }
+  .figures dd.text-value { font-size: 1.0625rem; line-height: 1.55; }
   .insight { font-size: 1.1875rem; }
   .record { grid-template-columns: 1fr; }
   .fields { grid-template-columns: minmax(0, 1fr); }

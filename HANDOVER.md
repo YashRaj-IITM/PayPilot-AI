@@ -48,4 +48,4 @@ Setup, environment variables, deployment and credits are in `README.md`.
 
 ## History
 
-The first git commit is the November version, originally built for the PayPal AI Hackathon. Later commits are the SafeSpace work, dated 9 December. `SafeSpace-changes.patch` contains only those commits.
+The first git commit is the November version, originally built for the PayPal AI Hackathon. Later commits are the SafeSpace work, dated 9 and 10 December. RC3 is a frontend-only polish pass; the backend is unchanged from RC2. `SafeSpace-changes.patch` contains only those commits.
