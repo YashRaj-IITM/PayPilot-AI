@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>PayPilot Approval Boundary</title>
+  <g fill="#F6F4EF"><rect x="2" y="8" width="14" height="16" rx="1"/><rect x="18" y="4" width="2" height="24"/></g>
+  <path fill="#D99B2B" d="M22 8H26L22 12Z M28 8H30V10L22 18V14Z M30 13V17L23 24H22V21Z M30 20V24H26Z"/>
+</svg>

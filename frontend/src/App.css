@@ -74,11 +74,13 @@ h2 { font-size: 0.9375rem; font-weight: 600; }
 /* Masthead */
 .masthead { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px 24px; padding: 24px 0; }
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; }
-.brand-mark { width: 28px; height: 28px; }
-.brand-mark rect { fill: var(--ink); }
-.brand-mark path { stroke: var(--on-ink); stroke-width: 2.2; stroke-linecap: round; fill: none; }
-.brand-mark path.stop { stroke: var(--amber-bar); }
-.wordmark { font-size: 1.25rem; font-weight: 800; letter-spacing: -0.03em; }
+/* Approved mark, shown as supplied: the ink version on light surfaces and the
+   paper version on dark ones, following the resolved theme (System included). */
+.brand-mark { display: block; width: 28px; height: 28px; flex: none; }
+.brand-mark.on-dark { display: none; }
+:root[data-theme="dark"] .brand-mark.on-light { display: none; }
+:root[data-theme="dark"] .brand-mark.on-dark { display: block; }
+.wordmark { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.02em; }
 .tagline { color: var(--ink-2); font-size: 0.9375rem; text-wrap: balance; max-width: 46ch; }
 .masthead-meta { display: flex; gap: 16px; align-items: baseline; color: var(--ink-2); font-size: 0.875rem; white-space: nowrap; }
 .theme-select select {
@@ -185,6 +187,17 @@ h2 { font-size: 0.9375rem; font-weight: 600; }
 .payee-compare { margin-top: 18px; display: grid; gap: 6px; }
 .payee-compare p { display: grid; grid-template-columns: 130px 1fr; gap: 12px; padding: 8px 10px; border-radius: 4px; overflow-wrap: anywhere; }
 .payee-compare .flag { background: var(--amber-wash); color: var(--amber); font-weight: 600; }
+/* Changed segments: amber, semibold and underlined, so colour is not the only cue.
+   Unchanged segments drop back to ordinary text. */
+.payee-compare mark { background: none; color: inherit; font-weight: inherit;
+  text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px;
+  text-decoration-color: var(--amber-bar); text-decoration-skip-ink: none;
+  /* Keep a changed segment together so a line break never looks like a hyphenation;
+     segments longer than the line still wrap inside. */
+  display: inline-block; max-width: 100%; }
+.payee-compare .payee-value.diff { color: var(--ink); font-weight: 400; }
+.payee-compare .payee-value.diff mark { color: var(--amber); font-weight: 600; }
+.payee-compare p.payee-note { display: block; padding: 0 10px 0 152px; color: var(--ink-2); font-size: 0.875rem; }
 /* Dark theme: raised charcoal with an amber rule instead of a brown fill */
 :root[data-theme="dark"] .payee-compare .flag { background: var(--surface-raised); box-shadow: inset 3px 0 0 var(--amber); }
 :root[data-theme="dark"] .alert.caution { background: var(--surface-raised); }
@@ -349,6 +362,7 @@ textarea { resize: vertical; }
   .fields { grid-template-columns: minmax(0, 1fr); }
   .choice { grid-template-columns: 1fr; }
   .payee-compare p { grid-template-columns: 1fr; gap: 2px; }
+  .payee-compare p.payee-note { padding-left: 10px; }
   /* Stacked comparison: every field keeps its own result label */
   .compare thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .compare, .compare tbody, .compare tr, .compare th, .compare td { display: block; width: auto; }

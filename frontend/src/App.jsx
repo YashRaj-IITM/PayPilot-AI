@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { api, applyTheme, money, storage } from './api'
+import { describePayeeChange } from './payeeDiff'
+import markLight from './assets/paypilot-mark-light.svg'
+import markDark from './assets/paypilot-mark-dark.svg'
 
 const CASE_KEY = 'paypilot.case'
 const EMPTY_INVOICE = { invoice_number: '', quote_reference: '', currency: 'USD', amount: '', payee: '' }
@@ -87,9 +90,10 @@ const shown = (field, value, currency) => {
   if (value === null || value === undefined) return <em className="absent">Not stated</em>
   if (field.field === 'amount') return money(value, currency)
   if (field.field === 'payee' && value.includes('@')) {
-    // Let long addresses wrap after the @ instead of mid-word.
-    const [local, domain] = value.split('@')
-    return <>{local}@<wbr />{domain}</>
+    // Let long addresses wrap after the first @ instead of mid-word. Every
+    // character is kept, even when a value contains more than one @.
+    const at = value.indexOf('@')
+    return <>{value.slice(0, at + 1)}<wbr />{value.slice(at + 1)}</>
   }
   return value
 }
@@ -238,6 +242,7 @@ export default function App() {
     setBusy('pay')
     setError('')
     setNotice('')
+    setCaution('')
     try {
       const result = await api(`/procurements/${caseId}/payment/create`, {
         method: 'POST', body: { transaction_id: tx.id, expected_version: version }
@@ -259,7 +264,7 @@ export default function App() {
           setError(captureErr.message)
         }
       } else if (err.data?.hold) {
-        setNotice('PayPilot held this payment before it started. No payment order was created. The comparison below shows why.')
+        setCaution('PayPilot held this payment before it started. No payment order was created. The comparison below shows why.')
       } else {
         setError(err.message)
       }
@@ -287,6 +292,9 @@ export default function App() {
 
   const amountField = check?.fields?.find(f => f.field === 'amount')
   const payeeField = check?.fields?.find(f => f.field === 'payee')
+  // Display only: the server has already decided the recipients differ.
+  const payeeChange = payeeField?.status === 'different' && payeeField.approved && payeeField.invoiced
+    ? describePayeeChange(payeeField.approved, payeeField.invoiced) : null
   const approvedAmount = Number(current?.amount ?? tx?.amount ?? 0)
   const invoicedAmount = invoice?.amount != null ? Number(invoice.amount) : null
   const budget = Number(view?.procurement?.budget_amount ?? 0)
@@ -336,11 +344,8 @@ export default function App() {
     <div className="page">
       <header className="masthead">
         <a className="brand" href="/" aria-label="PayPilot home">
-          <svg className="brand-mark" viewBox="0 0 28 28" aria-hidden="true">
-            <rect x="1" y="1" width="26" height="26" rx="6" />
-            <path d="M7 10.5h11M7 17.5h14" />
-            <path d="M20.5 7v7" className="stop" />
-          </svg>
+          <img className="brand-mark on-light" src={markLight} alt="" width="28" height="28" />
+          <img className="brand-mark on-dark" src={markDark} alt="" width="28" height="28" />
           <span className="wordmark">PayPilot</span>
         </a>
         <p className="tagline">Checks every invoice against what you approved, before any money moves.</p>
@@ -461,7 +466,16 @@ export default function App() {
               {payeeField && payeeField.status !== 'match' && (
                 <div className="payee-compare">
                   <p><span className="payee-label">Approved pay-to</span><span>{shown(payeeField, payeeField.approved, currency)}</span></p>
-                  <p className="flag"><span className="payee-label">Invoice pay-to</span><span>{shown(payeeField, payeeField.invoiced, currency)}</span></p>
+                  <p className="flag"><span className="payee-label">Invoice pay-to</span>
+                    {payeeChange
+                      ? <span className={payeeChange.note ? 'payee-value diff' : 'payee-value'}>
+                          {payeeChange.parts.map((part, i) => part.changed
+                            ? <mark key={i}>{part.text}</mark>
+                            : <Fragment key={i}>{part.text}{part.at && <wbr />}</Fragment>)}
+                        </span>
+                      : <span>{shown(payeeField, payeeField.invoiced, currency)}</span>}
+                  </p>
+                  {payeeChange?.note && <p className="payee-note">{payeeChange.note}</p>}
                 </div>
               )}
 

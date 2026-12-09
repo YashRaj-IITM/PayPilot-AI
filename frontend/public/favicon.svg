@@ -1,1 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28"><rect x="1" y="1" width="26" height="26" rx="6" fill="#17212b"/><path d="M7 10.5h11M7 17.5h14" stroke="#f6f4ef" stroke-width="2.2" stroke-linecap="round" fill="none"/><path d="M20.5 7v7" stroke="#c98a1b" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <title>PayPilot</title>
+  <style>
+    .ink { fill: #17212B; } .amber { fill: #C98A1B; }
+    @media (prefers-color-scheme: dark) { .ink { fill: #F6F4EF; } .amber { fill: #D99B2B; } }
+  </style>
+  <g class="ink" fill="#17212B"><rect x="1" y="4" width="7" height="8" rx="0.5"/><rect x="9" y="2" width="1" height="12"/></g>
+  <path class="amber" fill="#C98A1B" d="M11 4H13L11 6Z M15 4V7L11 11V8Z M15 9V12H12Z"/>
+</svg>
