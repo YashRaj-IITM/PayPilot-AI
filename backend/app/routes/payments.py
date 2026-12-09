@@ -17,6 +17,7 @@ from app.services.invoice_check import format_money
 from app.services.payment_workflow import (
     WorkflowError,
     approve_quote,
+    case_is_full,
     ensure_current,
     evaluate_checkout,
     record_event,
@@ -157,6 +158,9 @@ def create_payment_order(procurement_id):
         return _error("This purchase has already been paid.", 409)
 
     try:
+        if case_is_full(procurement_id):
+            raise WorkflowError("This case has reached its history limit. Reset the "
+                                "demo to start again.", status=429)
         ensure_current(procurement_id, data.get("expected_version"))
     except WorkflowError as error:
         return _error(str(error), error.status, **error.extra)
@@ -464,37 +468,59 @@ def capture_payment(transaction_id):
         )
         captured_currency = capture.get("amount", {}).get("currency_code")
 
+        order_id = transaction.paypal_order_id
         if (
             captured_amount != Decimal(str(transaction.amount))
             or captured_currency != transaction.currency
         ):
             # Money has moved, so never roll this back: keep the capture ID
             # and stop everything else until a person looks at it.
-            transaction.paypal_capture_id = capture.get("id")
-            transaction.status = "NEEDS_REVIEW"
-            transaction.raw_response = result
-            record_event(
-                transaction.procurement_id, "CAPTURE_MISMATCH",
-                f"{_gateway_label()} captured "
-                f"{format_money(captured_amount, captured_currency or 'USD')}, but the "
-                f"approved amount is {format_money(transaction.amount, transaction.currency)}. "
-                f"Capture {capture.get('id')} is recorded and the payment needs manual review.",
-                transaction_id=transaction.id,
+            won = _compare_and_set(
+                transaction.id,
+                [PaymentTransaction.status == "ORDER_CREATED",
+                 PaymentTransaction.paypal_order_id == order_id],
+                {"status": "NEEDS_REVIEW", "paypal_capture_id": capture.get("id"),
+                 "raw_response": result},
             )
+            if won:
+                record_event(
+                    transaction.procurement_id, "CAPTURE_MISMATCH",
+                    f"{_gateway_label()} captured "
+                    f"{format_money(captured_amount, captured_currency or 'USD')}, but the "
+                    f"approved amount is {format_money(transaction.amount, transaction.currency)}. "
+                    f"Capture {capture.get('id')} is recorded and the payment needs manual review.",
+                    transaction_id=transaction.id,
+                )
             db.session.commit()
             return _error(
                 "The captured amount does not match the approved amount. The payment "
                 "was recorded and marked for manual review.", 502, needs_review=True,
             )
 
-        transaction.paypal_capture_id = capture.get("id")
-        transaction.status = "COMPLETED"
-        transaction.raw_response = result
-
-        procurement = db.session.get(
-            ProcurementRequest,
-            transaction.procurement_id,
+        # Only the request that moves ORDER_CREATED -> COMPLETED records the
+        # completion, so duplicate or concurrent returns add one event.
+        won = _compare_and_set(
+            transaction.id,
+            [PaymentTransaction.status == "ORDER_CREATED",
+             PaymentTransaction.paypal_order_id == order_id],
+            {"status": "COMPLETED", "paypal_capture_id": capture.get("id"),
+             "raw_response": result},
         )
+        if not won:
+            db.session.rollback()
+            db.session.refresh(transaction)
+            if transaction.status == "COMPLETED":
+                return jsonify({
+                    "success": True,
+                    "message": "Payment was already completed.",
+                    "transaction_id": transaction.id,
+                    "capture_id": transaction.paypal_capture_id,
+                    "status": transaction.status,
+                }), 200
+            return _error("The payment changed while it was being confirmed. "
+                          "Refresh the page.", 409)
+
+        procurement = db.session.get(ProcurementRequest, transaction.procurement_id)
         if procurement:
             procurement.status = "PAID"
 
@@ -515,6 +541,7 @@ def capture_payment(transaction_id):
             transaction_id=transaction.id,
         )
         db.session.commit()
+        db.session.refresh(transaction)
 
         return jsonify({
             "success": True,

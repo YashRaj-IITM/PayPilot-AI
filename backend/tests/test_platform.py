@@ -5,7 +5,8 @@ from decimal import Decimal
 from app import create_app, db
 from app.services.invoice_check import compare_invoice
 
-APPROVED = {"amount": Decimal("480.00"), "currency": "USD", "quote_reference": "Q-2041"}
+APPROVED = {"amount": Decimal("480.00"), "currency": "USD", "quote_reference": "Q-2041",
+            "payee": "billing@campusprint.example"}
 
 
 def _analyze(client, make_case):
@@ -62,13 +63,15 @@ def test_database_from_november_version_gets_new_columns(tmp_path):
 
 def test_reference_comparison_ignores_case_and_spaces():
     result = compare_invoice(APPROVED, {"amount": "480", "currency": "usd",
-                                        "quote_reference": "  q-2041 "}, "600")
+                                        "quote_reference": "  q-2041 ",
+                                        "payee": " Billing@CampusPrint.example"}, "600")
     assert result["status"] == "MATCH"
 
 
 def test_lower_amount_is_also_held():
     result = compare_invoice(APPROVED, {"amount": "450", "currency": "USD",
-                                        "quote_reference": "Q-2041"}, "600")
+                                        "quote_reference": "Q-2041",
+                                        "payee": "billing@campusprint.example"}, "600")
     assert result["status"] == "HOLD"
     assert result["headline"] == ("On hold: this invoice asks for $30.00 less "
                                   "than you approved.")
@@ -76,6 +79,7 @@ def test_lower_amount_is_also_held():
 
 def test_different_currency_is_held():
     result = compare_invoice(APPROVED, {"amount": "480", "currency": "EUR",
-                                        "quote_reference": "Q-2041"}, "600")
+                                        "quote_reference": "Q-2041",
+                                        "payee": "billing@campusprint.example"}, "600")
     assert result["problem_fields"] == ["currency"]
     assert result["revision_allowed"] is False

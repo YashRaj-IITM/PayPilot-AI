@@ -1,6 +1,6 @@
 # PayPilot: handover for independent verification
 
-Design frozen on 9 December 2026. Reviewers verify; they do not change code.
+Design frozen on 9 December 2026; audit remediation applied the same day. Reviewers verify; they do not change code.
 Setup, environment variables, deployment and credits are in `README.md`.
 
 ## Architecture
@@ -22,12 +22,14 @@ Setup, environment variables, deployment and credits are in `README.md`.
   - a corrected invoice
   - an approved new amount: total only, within budget, exact amount typed, self-reported name and reason, original approval kept
   - a changed recipient cannot be approved past
-- Stale-tab protection, a decision history, and safe retries (double clicks, timeouts, cancel and retry).
+- Recipient check that fails closed: a quote needs a pay-to email to be approved, and an approval without a recorded recipient holds every invoice.
+- Stale-tab protection (a case version is required for invoice edits and revisions), a decision history, safe retries, and one completion event per capture even under concurrent returns.
+- Public demo limits: workspace expiry and cleanup, a global cap and a per-address creation limit, 16 KB requests, per-case limits, legacy creation endpoints off in demo mode.
 - Simulated checkout; responsive layout; light, dark and system themes.
 
 ## Tests
 
-`cd backend && python -m pytest -v`: 69 pass, 2 skipped (the real-Sandbox tests, which are opt-in). Every test uses its own temporary database.
+`pip install -r backend/requirements-dev.txt`, then `cd backend && python -m pytest -v`: 88 pass, 2 skipped (the real-Sandbox tests, which are opt-in). Every test uses its own temporary database. `test_audit_remediation.py` covers the Claude Code CLI audit findings.
 
 ## Known limitations
 

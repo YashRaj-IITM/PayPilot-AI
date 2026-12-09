@@ -6,17 +6,19 @@ below, so a case ID from another workspace behaves as if it does not exist.
 Outside demo mode there is no workspace (None) and nothing changes.
 """
 import hashlib
+import hmac
 import re
 import secrets
+from datetime import datetime, timedelta, timezone
 
 from flask import current_app, g, jsonify, request
+from sqlalchemy import and_, or_
 
 from app import db
 from app.models.payment_safety import DemoWorkspace, SimulatedOrder
 from app.models.procurement import PaymentTransaction, ProcurementRequest
 
 COOKIE = "paypilot_demo"
-MAX_WORKSPACES = 5000
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
 
@@ -59,6 +61,85 @@ def procurements_query():
     )
 
 
+def _now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _client_hash():
+    address = request.remote_addr or ""
+    if current_app.config.get("TRUST_PROXY_HEADERS"):
+        forwarded = request.headers.get("X-Forwarded-For", "")
+        if forwarded:
+            address = forwarded.split(",")[0].strip()
+    key = str(current_app.config.get("SECRET_KEY", "")).encode()
+    return hmac.new(key, address.encode(), hashlib.sha256).hexdigest()
+
+
+def _expired_before():
+    return _now() - timedelta(hours=current_app.config.get("DEMO_WORKSPACE_TTL_HOURS", 24))
+
+
+def purge_expired(limit=50):
+    """Delete expired workspaces and only their own records."""
+    from app.services.demo_seed import clear_workspace
+
+    cutoff = _expired_before()
+    expired = (DemoWorkspace.query
+               .filter(or_(DemoWorkspace.last_seen_at < cutoff,
+                           and_(DemoWorkspace.last_seen_at.is_(None),
+                                DemoWorkspace.created_on < cutoff)))
+               .limit(limit).all())
+    for workspace in expired:
+        clear_workspace(workspace.id)          # never touches workspace None
+        db.session.delete(workspace)
+    db.session.commit()
+    return len(expired)
+
+
+def _refuse(status, message):
+    return jsonify(success=False, error=message), status
+
+
+def _create_workspace():
+    """Create a workspace within the global and per-address limits.
+
+    The limits are checked again after the insert, so simultaneous requests
+    can fail closed but cannot push past them.
+    """
+    purge_expired()
+    cutoff = _expired_before()
+    hour_ago = _now() - timedelta(hours=1)
+    creator = _client_hash()
+    max_total = current_app.config.get("DEMO_MAX_WORKSPACES", 500)
+    per_ip = current_app.config.get("DEMO_WORKSPACES_PER_IP_PER_HOUR", 30)
+
+    def active_count():
+        return DemoWorkspace.query.filter(DemoWorkspace.last_seen_at >= cutoff).count()
+
+    def recent_from_creator():
+        return DemoWorkspace.query.filter(DemoWorkspace.creator_hash == creator,
+                                          DemoWorkspace.created_on >= hour_ago).count()
+
+    if recent_from_creator() >= per_ip:
+        return None, _refuse(429, "Too many demo sessions were started from this network. "
+                                  "Please wait a few minutes and reload.")
+    if active_count() >= max_total:
+        return None, _refuse(503, "The demo is busy. Please try again in a few minutes.")
+
+    token = secrets.token_urlsafe(32)
+    now = _now()
+    workspace = DemoWorkspace(token_hash=_hash(token), creator_hash=creator,
+                              created_on=now, last_seen_at=now)
+    db.session.add(workspace)
+    db.session.commit()
+
+    if recent_from_creator() > per_ip or active_count() > max_total:
+        db.session.delete(workspace)
+        db.session.commit()
+        return None, _refuse(503, "The demo is busy. Please try again in a few minutes.")
+    return (workspace, token), None
+
+
 def register(app):
     """Attach the workspace to each API request (demo mode only)."""
 
@@ -74,19 +155,22 @@ def register(app):
         token = request.cookies.get(COOKIE, "")
         if _TOKEN.match(token):
             workspace = DemoWorkspace.query.filter_by(token_hash=_hash(token)).first()
-            if workspace:
+            cutoff = _expired_before()
+            if workspace and (workspace.last_seen_at or workspace.created_on or _now()) >= cutoff:
                 g.workspace_id = workspace.id
+                # Refresh "last seen" at most every few minutes.
+                if workspace.last_seen_at is None or \
+                        workspace.last_seen_at < _now() - timedelta(minutes=5):
+                    workspace.last_seen_at = _now()
+                    db.session.commit()
                 return None
 
-        # A new visitor starts by loading the case list.
+        # A new (or returning, expired) visitor starts by loading the case list.
         if request.method == "GET" and request.path == "/api/cases":
-            if DemoWorkspace.query.count() >= MAX_WORKSPACES:
-                return jsonify(success=False,
-                               error="The demo is busy. Please try again later."), 503
-            token = secrets.token_urlsafe(32)
-            workspace = DemoWorkspace(token_hash=_hash(token))
-            db.session.add(workspace)
-            db.session.commit()
+            created, refusal = _create_workspace()
+            if refusal:
+                return refusal
+            workspace, token = created
             g.workspace_id = workspace.id
             g.new_workspace_token = token
 
@@ -94,9 +178,8 @@ def register(app):
             seed_workspace(workspace.id)
             return None
 
-        return jsonify(success=False,
-                       error="Your demo session has expired. Reload the page to start a "
-                             "private demo."), 409
+        return _refuse(409, "Your demo session has expired. Reload the page to start a "
+                            "private demo.")
 
     @app.after_request
     def set_workspace_cookie(response):

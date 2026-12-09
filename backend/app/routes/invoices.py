@@ -5,6 +5,7 @@ from app.models.procurement import ProcurementRequest, PaymentTransaction
 from app.services.payment_workflow import (
     WorkflowError,
     approve_revision,
+    case_is_full,
     case_summary,
     case_view,
     ensure_current,
@@ -20,6 +21,12 @@ invoices_bp = Blueprint("invoices", __name__)
 
 def _error(message, status, **extra):
     return jsonify({"success": False, "error": message, **extra}), status
+
+
+def _guard_case(procurement_id):
+    if case_is_full(procurement_id):
+        raise WorkflowError("This case has reached its history limit. Reset the demo "
+                            "to start again.", status=429)
 
 
 @invoices_bp.route("/cases", methods=["GET"])
@@ -49,8 +56,10 @@ def add_invoice(transaction_id):
 
     data = request.get_json(silent=True)
     try:
-        if isinstance(data, dict):
-            ensure_current(transaction.procurement_id, data.get("expected_version"))
+        _guard_case(transaction.procurement_id)
+        ensure_current(transaction.procurement_id,
+                       data.get("expected_version") if isinstance(data, dict) else None,
+                       required=True)
         invoice, check = receive_invoice(
             transaction, data if data is not None else {},
             entered_by=(data or {}).get("entered_by") if isinstance(data, dict) else None,
@@ -78,7 +87,9 @@ def add_revision(transaction_id):
         return _error("A valid invoice_id is required.", 400)
 
     try:
-        ensure_current(transaction.procurement_id, data.get("expected_version"))
+        _guard_case(transaction.procurement_id)
+        ensure_current(transaction.procurement_id, data.get("expected_version"),
+                       required=True)
         revision = approve_revision(
             transaction,
             invoice_id,

@@ -4,6 +4,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from conftest import versioned_post
+
 from app import db
 from app.models.payment_safety import DecisionEvent, SimulatedOrder
 
@@ -139,12 +141,12 @@ def test_changed_recipient_is_held_with_zero_orders(app, client):
 def test_amount_revision_never_clears_a_recipient_mismatch(app, client):
     case = view(client, open_demo(client)["amount changed"]["id"])
     tx = case["transaction"]["id"]
-    both = client.post(f"/api/payments/{tx}/invoices", json={
+    both = versioned_post(client, f"/api/payments/{tx}/invoices", {
         "invoice_number": "INV-X", "quote_reference": "Q-2041", "currency": "USD",
         "amount": "540.00", "payee": "payments@campusprint-billing.example"})
     assert both.get_json()["check"]["problem_fields"] == ["amount", "payee"]
 
-    revision = client.post(f"/api/payments/{tx}/revisions", json={
+    revision = versioned_post(client, f"/api/payments/{tx}/revisions", {
         "invoice_id": both.get_json()["invoice"]["id"], "approved_by": "Sam",
         "reason": "Trying to approve past a changed recipient", "amount": "540.00"})
 
@@ -155,7 +157,7 @@ def test_amount_revision_never_clears_a_recipient_mismatch(app, client):
 @demo_app
 def test_corrected_recipient_unblocks_checkout(app, client):
     case = view(client, open_demo(client)["recipient changed"]["id"])
-    corrected = client.post(f"/api/payments/{case['transaction']['id']}/invoices", json={
+    corrected = versioned_post(client, f"/api/payments/{case['transaction']['id']}/invoices", {
         "invoice_number": "INV-3304-B", "quote_reference": "Q-2041", "currency": "USD",
         "amount": "480.00", "payee": "Billing@CampusPrint.example "})
 

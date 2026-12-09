@@ -71,6 +71,7 @@ const initialCaseId = () => {
 function FieldResult({ field, currency }) {
   if (field.status === 'match') return <span className="result match">Matches</span>
   if (field.status === 'missing') return <span className="result missing">Missing</span>
+  if (field.status === 'unverifiable') return <span className="result missing">Can't check</span>
   if (field.field === 'amount' && field.difference) {
     const diff = Number(field.difference)
     return (

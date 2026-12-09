@@ -119,9 +119,21 @@ def compare_invoice(approved, invoice, budget_amount):
             "status": "match", "explanation": "Refers to the quote you approved.",
         })
 
-    # Pay-to account: only checked when the approval recorded one.
+    # Pay-to account. Fails closed: without an approved recipient PayPilot
+    # cannot confirm who would be paid, so the invoice is held.
     approved_payee = _clean_text(approved.get("payee"))
-    if approved_payee:
+    if not approved_payee:
+        fields.append({
+            "field": "payee", "label": "Pay to",
+            "approved": None, "invoiced": _clean_text(invoice.get("payee")),
+            "status": "unverifiable",
+            "explanation": (
+                "Your approval has no recorded pay-to account, so PayPilot cannot "
+                "confirm who would be paid. Approve a quote that includes the "
+                "vendor's pay-to account."
+            ),
+        })
+    else:
         invoice_payee = _clean_text(invoice.get("payee"))
         if invoice_payee is None:
             fields.append({
@@ -193,6 +205,8 @@ def _headline(status, problems, difference, currency):
             and problems[0]["status"] == "different":
         return ("On hold: this invoice asks you to pay a different account than "
                 "the one you approved.")
+    if len(problems) == 1 and problems[0]["status"] == "unverifiable":
+        return "On hold: this approval has no recorded recipient to check against."
     if len(problems) == 1 and problems[0]["status"] == "missing":
         label = "recipient" if problems[0]["field"] == "payee" else problems[0]["label"].lower()
         return f"On hold: the invoice is missing its {label}."
@@ -211,6 +225,11 @@ def _next_action(problems, difference, currency):
             f"Ask the vendor to confirm the {word} {extra} using the contact details "
             "on your approved quote, not the ones on this invoice. Then enter their "
             "corrected invoice, or approve the new amount if the change is legitimate."
+        )
+    if any(p["field"] == "payee" and p["status"] == "unverifiable" for p in problems):
+        return (
+            "This approval was recorded without a pay-to account, so payment stays "
+            "on hold. Add the vendor's pay-to account to a quote and approve it again."
         )
     if any(p["field"] == "payee" and p["status"] == "different" for p in problems):
         return (

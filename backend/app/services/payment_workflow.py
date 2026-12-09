@@ -13,6 +13,9 @@ from app.models.procurement import ProcurementRequest, SupplierQuote, PaymentTra
 from app.models.payment_safety import ApprovalRecord, Invoice, DecisionEvent
 from app.services.invoice_check import compare_invoice, format_money, MATCH
 
+MAX_INVOICES_PER_APPROVAL = 30
+MAX_EVENTS_PER_CASE = 300
+
 ACTIVE_TRANSACTION_STATUSES = ["APPROVED", "ORDER_PENDING", "ORDER_CREATED", "COMPLETED"]
 APPROVABLE_PROCUREMENT_STATUSES = {"DRAFT", "ANALYZED"}
 
@@ -62,6 +65,11 @@ def _money_or_none(value, field):
     if amount > Decimal("10000000"):
         raise WorkflowError(f"{field} is too large.")
     return amount.quantize(Decimal("0.01"))
+
+
+def case_is_full(procurement_id):
+    return (DecisionEvent.query.filter_by(procurement_id=procurement_id).count()
+            >= MAX_EVENTS_PER_CASE)
 
 
 def record_event(procurement_id, event_type, message, transaction_id=None,
@@ -173,6 +181,12 @@ def approve_quote(procurement, quote_id, approved_by, reason=None):
     if quote is None or quote.procurement_id != procurement.id:
         raise WorkflowError("The selected quotation does not belong to this procurement.")
 
+    if not (quote.payee or "").strip():
+        raise WorkflowError(
+            "This quote has no pay-to account, so PayPilot could not check where the "
+            "money goes. Add the quote again with the vendor's pay-to email, then approve it."
+        )
+
     amount = Decimal(str(quote.total_price))
     budget = Decimal(str(procurement.budget_amount))
     if amount <= 0 or amount > budget:
@@ -244,6 +258,11 @@ def receive_invoice(transaction, data, entered_by=None):
         )
     if not isinstance(data, dict):
         raise WorkflowError("Invoice details must be an object.")
+    if Invoice.query.filter_by(transaction_id=transaction.id).count() >= MAX_INVOICES_PER_APPROVAL:
+        raise WorkflowError(
+            f"This approval already has {MAX_INVOICES_PER_APPROVAL} invoices. "
+            "Reset the demo or start a new request.", status=429,
+        )
 
     currency = _clean(data.get("currency"), "Currency", 3)
     if currency is not None and (len(currency) != 3 or not currency.isalpha()):
@@ -451,8 +470,13 @@ def case_version(procurement_id):
     return latest.id if latest else 0
 
 
-def ensure_current(procurement_id, expected_version):
+def ensure_current(procurement_id, expected_version, required=False):
     if expected_version is None:
+        if required:
+            raise WorkflowError(
+                "This page is out of date. Refresh to see the latest version of the "
+                "case before changing it.", status=428, stale=True,
+            )
         return
     if isinstance(expected_version, bool) or not isinstance(expected_version, int) \
             or expected_version != case_version(procurement_id):

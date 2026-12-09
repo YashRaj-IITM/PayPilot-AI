@@ -138,6 +138,7 @@ def make_case(client):
             "budget_amount": 600,
             "quotes": [{
                 "supplier_name": "Campus Print Co.", "reference": "Q-2041",
+                "payee": "billing@campusprint.example",
                 "item_description": "200 A3 posters", "unit_price": "2.40",
                 "quantity": 200, "delivery_days": 4,
             }],
@@ -154,8 +155,8 @@ def make_case(client):
         assert approved.status_code == 201, approved.get_json()
         case["transaction_id"] = approved.get_json()["transaction_id"]
         if invoice is not None:
-            response = client.post(f"/api/payments/{case['transaction_id']}/invoices",
-                                   json=invoice)
+            response = versioned_post(client, f"/api/payments/{case['transaction_id']}/invoices",
+                                      invoice)
             assert response.status_code == 201, response.get_json()
             case["invoice"] = response.get_json()
         return case
@@ -180,3 +181,14 @@ def review(client):
         assert response.status_code == 200
         return response.get_json()
     return _review
+
+
+def versioned_post(client, url, body):
+    """POST an invoice or revision the way the app does: with the case's
+    current version (required for user edits)."""
+    transaction_id = int(url.split("/")[3])
+    for case in client.get("/api/cases").get_json()["cases"]:
+        view = client.get(f"/api/procurements/{case['id']}/review").get_json()
+        if view.get("transaction") and view["transaction"]["id"] == transaction_id:
+            return client.post(url, json={**body, "expected_version": view["version"]})
+    return client.post(url, json=body)

@@ -92,6 +92,7 @@ supplier ranking and plays no part in payment decisions.
 ## Tests
 
 ```bash
+pip install -r backend/requirements-dev.txt
 cd backend && python -m pytest -v
 ```
 
@@ -128,10 +129,27 @@ address automatically.
 On Render: **New → Web Service →** connect the repo **→ Runtime: Docker**.
 Then set these environment variables:
 
-- `SECRET_KEY`: any long random string
+- `SECRET_KEY`: any long random string. The app uses it to key the hash of
+  visitors' network addresses for the demo rate limit (addresses are never
+  stored); there are no Flask login sessions.
 - `PAYPILOT_DEMO_MODE=true`
+- `TRUST_PROXY_HEADERS=true` on Render or any host behind a proxy, so the rate
+  limit sees each visitor's address rather than the proxy's.
+- Leave `GEMINI_API_KEY` unset. The analysis endpoint is switched off in demo
+  mode anyway.
 - Sandbox keys and `PAYMENT_MODE=paypal_sandbox`, only if judges should go
   through PayPal Sandbox. Without them, checkout is simulated.
+
+**Public demo limits** (all adjustable by environment variable):
+
+- Each workspace expires after `DEMO_WORKSPACE_TTL_HOURS` idle hours (default
+  24). Expired workspaces and only their own records are deleted when new
+  visitors arrive; an expired visitor just reloads and gets fresh cases.
+- At most `DEMO_MAX_WORKSPACES` active workspaces (default 500), and at most
+  `DEMO_WORKSPACES_PER_IP_PER_HOUR` new ones per network address (default 30).
+- Requests are limited to 16 KB, 30 invoices per approval and 300 history
+  entries per case. Creating requests, adding quotes and the analysis are
+  switched off in demo mode.
 
 SQLite on free hosting is reset when the service restarts, which is fine for
 the demo: each visitor simply gets fresh cases. In demo mode, visitors only
@@ -162,7 +180,9 @@ This round added:
 - the invoice review screen, which replaces the dashboard
 - the demo cases and simulated checkout
 - private demo workspaces per visitor and stale-tab protection
-- the pay-to (recipient) check
+- the pay-to (recipient) check, which fails closed when no approved recipient
+  was recorded
+- public demo limits (workspace expiry, creation and size limits)
 - one-service deployment
 - tests that use an isolated database (the old test erased the development database)
 - analysis that works without Gemini (the old analysis route never enabled approval)
@@ -172,12 +192,22 @@ The later commits contain these changes.
 ## Credits
 
 - Flask, Flask-SQLAlchemy, Flask-CORS, SQLAlchemy
-- React, Vite, lucide-react
+- React, Vite
+- Public Sans typeface (Google Fonts)
 - PayPal REST API (Sandbox)
-- Google Gemini (optional)
-- pytest and Playwright (testing)
-- AI assistance: Claude (Anthropic) audited the November code and wrote and
-  tested the SafeSpace changes. ChatGPT (OpenAI) co-led the design and built
-  a prototype whose per-visitor isolation and layout ideas were adopted.
+- Google Gemini (optional, not used in the demo)
+- Development and testing only, not runtime dependencies: pytest
+  (`backend/requirements-dev.txt`), oxlint, and Playwright with axe-core for
+  browser and accessibility checks.
+- AI assistance:
+  - Claude (Anthropic) audited the November code and wrote and tested the
+    SafeSpace changes.
+  - ChatGPT (OpenAI) co-led product and design decisions and built a
+    prototype whose per-visitor isolation and layout ideas were adopted.
+  - Gemini Pro (Google) gave an independent design consultation that shaped
+    the final visual direction.
+  - Claude Code CLI ran an independent technical audit; its findings were
+    fixed and covered by tests. Antigravity is independently reviewing the
+    browser experience.
 
 All names, quotes and invoices in the demo are fictional.

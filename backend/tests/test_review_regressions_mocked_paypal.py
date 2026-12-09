@@ -5,6 +5,8 @@ import threading
 
 import pytest
 
+from conftest import versioned_post
+
 from app import db
 from app.models.procurement import ProcurementRequest, PaymentTransaction
 from app.models.payment_safety import Invoice
@@ -15,7 +17,7 @@ from app.services.payment_workflow import (
 pytestmark = pytest.mark.mocked_paypal
 
 MATCHING = {"invoice_number": "INV-1", "quote_reference": "Q-2041",
-            "currency": "USD", "amount": "480.00"}
+            "currency": "USD", "amount": "480.00", "payee": "billing@campusprint.example"}
 CHANGED = {**MATCHING, "invoice_number": "INV-2", "amount": "540.00"}
 
 
@@ -217,8 +219,7 @@ def test_stale_second_approval_is_refused(app, make_case):
                                  "٤٨٠", "-480", "480.", "$", "NaN", "Infinity"])
 def test_odd_amounts_are_rejected(client, make_case, bad):
     case = make_case(approve=True)
-    r = client.post(f"/api/payments/{case['transaction_id']}/invoices",
-                    json={**MATCHING, "amount": bad})
+    r = versioned_post(client, f"/api/payments/{case['transaction_id']}/invoices", {**MATCHING, "amount": bad})
     assert r.status_code == 400, (bad, r.get_json())
 
 
@@ -228,8 +229,7 @@ def test_odd_amounts_are_rejected(client, make_case, bad):
                                             (480.0, "480.00")])
 def test_plain_amounts_are_accepted(client, make_case, good, expected):
     case = make_case(approve=True)
-    r = client.post(f"/api/payments/{case['transaction_id']}/invoices",
-                    json={**MATCHING, "amount": good})
+    r = versioned_post(client, f"/api/payments/{case['transaction_id']}/invoices", {**MATCHING, "amount": good})
     assert r.status_code == 201 and r.get_json()["invoice"]["amount"] == expected
 
 
@@ -252,7 +252,7 @@ def test_legacy_approval_without_record_gives_clear_error(app, client, make_case
         db.session.commit()
         tx_id = PaymentTransaction.query.one().id
 
-    r = client.post(f"/api/payments/{tx_id}/invoices", json=MATCHING)
+    r = versioned_post(client, f"/api/payments/{tx_id}/invoices", MATCHING)
 
     assert r.status_code == 409 and "before invoice checks existed" in r.get_json()["error"]
     view = review(case)

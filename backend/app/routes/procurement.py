@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal, InvalidOperation
 from flask import Blueprint, request, jsonify
 
@@ -8,6 +9,21 @@ from app.services.workspace import (
 )
 
 procurement_bp = Blueprint("procurement", __name__)
+
+PAYEE_PATTERN = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
+MAX_QUOTES_PER_REQUEST = 50
+
+
+@procurement_bp.before_request
+def legacy_mutations_off_in_demo():
+    """The public demo only uses its seeded cases; creating requests, adding
+    quotes and running the analysis are switched off there."""
+    from flask import current_app
+    if current_app.config.get("DEMO_MODE") and request.method == "POST":
+        return jsonify({
+            "success": False,
+            "error": "This action is switched off in the public demo.",
+        }), 403
 
 
 def parse_money(value):
@@ -57,6 +73,14 @@ def build_quote(data):
         ):
             raise ValueError("Delivery days must be between 0 and 3650.")
 
+    payee = data.get("payee")
+    if payee is not None:
+        payee = str(payee).strip() or None
+    if payee is not None and not PAYEE_PATTERN.match(payee):
+        raise ValueError(
+            "Pay-to must be the vendor's payment email, for example billing@vendor.example."
+        )
+
     reference = data.get("reference")
     if reference is not None:
         reference = str(reference).strip() or None
@@ -65,6 +89,7 @@ def build_quote(data):
 
     return SupplierQuote(
         reference=reference,
+        payee=payee,
         supplier_name=supplier,
         item_description=description,
         unit_price=unit_price,
@@ -181,6 +206,12 @@ def add_supplier_quote(procurement_id):
             "success": False,
             "error": "Procurement request not found."
         }), 404
+
+    if len(procurement.quotes) >= MAX_QUOTES_PER_REQUEST:
+        return jsonify({
+            "success": False,
+            "error": f"A request can have at most {MAX_QUOTES_PER_REQUEST} quotes.",
+        }), 400
 
     try:
         quote = build_quote(request.get_json(silent=True) or {})

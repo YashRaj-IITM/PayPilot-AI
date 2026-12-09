@@ -5,10 +5,11 @@ import threading
 
 import pytest
 
+
 pytestmark = pytest.mark.mocked_paypal
 
 MATCHING = {"invoice_number": "INV-1", "quote_reference": "Q-2041",
-            "currency": "USD", "amount": "480.00"}
+            "currency": "USD", "amount": "480.00", "payee": "billing@campusprint.example"}
 
 
 def test_ordinary_retry_reuses_the_existing_order(make_case, checkout, review,

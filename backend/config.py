@@ -36,6 +36,18 @@ class Config:
     # "Reset demo" endpoint. Never enable it on a database with real data.
     DEMO_MODE = _env_flag("PAYPILOT_DEMO_MODE")
 
+    # Public demo limits: workspaces expire after this many idle hours, at most
+    # DEMO_MAX_WORKSPACES exist at once, and one address may start at most
+    # DEMO_WORKSPACES_PER_IP_PER_HOUR of them.
+    DEMO_WORKSPACE_TTL_HOURS = int(os.getenv("DEMO_WORKSPACE_TTL_HOURS", "24"))
+    DEMO_MAX_WORKSPACES = int(os.getenv("DEMO_MAX_WORKSPACES", "500"))
+    DEMO_WORKSPACES_PER_IP_PER_HOUR = int(os.getenv("DEMO_WORKSPACES_PER_IP_PER_HOUR", "30"))
+    # Set to true only behind a proxy that sets X-Forwarded-For (e.g. Render).
+    TRUST_PROXY_HEADERS = _env_flag("TRUST_PROXY_HEADERS")
+
+    # Request bodies are small JSON objects.
+    MAX_CONTENT_LENGTH = 16 * 1024
+
     # How long a checkout attempt counts as "in progress" before a retry may
     # ask PayPal again with the same request ID. Longer than the worst case of
     # one attempt: a 30 s token call plus a 30 s order call.

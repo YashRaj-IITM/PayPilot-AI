@@ -161,4 +161,10 @@ class DemoWorkspace(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     token_hash = db.Column(db.String(64), unique=True, nullable=False)
+    # Keyed hash of the visitor's IP address, used only for the creation rate
+    # limit. The address itself is never stored.
+    creator_hash = db.Column(db.String(64), nullable=True, index=True)
+    # Naive UTC, compared in SQL for expiry and rate limits.
+    created_on = db.Column(db.DateTime, nullable=True, index=True)
+    last_seen_at = db.Column(db.DateTime, nullable=True, index=True)
     created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)

@@ -2,12 +2,15 @@
 tests prove PayPilot's own logic, not PayPal Sandbox behaviour."""
 import pytest
 
+from conftest import versioned_post
+
 pytestmark = pytest.mark.mocked_paypal
 
 MATCHING = {"invoice_number": "INV-1", "quote_reference": "Q-2041",
-            "currency": "USD", "amount": "480.00"}
+            "currency": "USD", "amount": "480.00", "payee": "billing@campusprint.example"}
 CHANGED = {**MATCHING, "invoice_number": "INV-2", "amount": "540.00"}
-NO_TOTAL = {"invoice_number": "INV-3", "quote_reference": "Q-2041", "currency": "USD"}
+NO_TOTAL = {"invoice_number": "INV-3", "quote_reference": "Q-2041", "currency": "USD",
+            "payee": "billing@campusprint.example"}
 
 
 def test_matching_invoice_allows_checkout(make_case, checkout, review, fake_paypal):
@@ -56,7 +59,7 @@ def test_missing_total_is_held_and_cannot_be_approved_as_revision(
     assert check["headline"] == "On hold: the invoice is missing its total."
 
     assert checkout(case).status_code == 409
-    revision = client.post(f"/api/payments/{case['transaction_id']}/revisions", json={
+    revision = versioned_post(client, f"/api/payments/{case['transaction_id']}/revisions", {
         "invoice_id": case["invoice"]["invoice"]["id"], "approved_by": "Priya",
         "reason": "Trying to approve an invoice with no total", "amount": "480.00"})
     assert revision.status_code == 409
@@ -68,8 +71,7 @@ def test_corrected_invoice_unblocks_checkout(make_case, client, checkout, review
     case = make_case(CHANGED)
     assert checkout(case).status_code == 409
 
-    corrected = client.post(f"/api/payments/{case['transaction_id']}/invoices",
-                            json={**MATCHING, "invoice_number": "INV-2-CORRECTED"})
+    corrected = versioned_post(client, f"/api/payments/{case['transaction_id']}/invoices", {**MATCHING, "invoice_number": "INV-2-CORRECTED"})
     assert corrected.get_json()["check"]["status"] == "MATCH"
 
     response = checkout(case)
@@ -90,16 +92,16 @@ def test_explicitly_approved_increase_keeps_original_approval(
     url = f"/api/payments/{case['transaction_id']}/revisions"
     invoice_id = case["invoice"]["invoice"]["id"]
 
-    wrong_amount = client.post(url, json={
+    wrong_amount = versioned_post(client, url, {
         "invoice_id": invoice_id, "approved_by": "Sam (club president)",
         "reason": "Printer added lamination we asked for", "amount": "500"})
     assert wrong_amount.status_code == 400
-    no_reason = client.post(url, json={
+    no_reason = versioned_post(client, url, {
         "invoice_id": invoice_id, "approved_by": "Sam", "amount": "540"})
     assert no_reason.status_code == 400
     assert checkout(case).status_code == 409      # still held
 
-    approved = client.post(url, json={
+    approved = versioned_post(client, url, {
         "invoice_id": invoice_id, "approved_by": "Sam (club president)",
         "reason": "Printer added lamination we asked for", "amount": "540.00"})
     assert approved.status_code == 201, approved.get_json()
@@ -120,7 +122,7 @@ def test_increase_over_budget_cannot_be_approved(make_case, client, fake_paypal)
     case = make_case({**MATCHING, "amount": "650.00"})
     assert case["invoice"]["check"]["budget_check"]["within_budget"] is False
 
-    response = client.post(f"/api/payments/{case['transaction_id']}/revisions", json={
+    response = versioned_post(client, f"/api/payments/{case['transaction_id']}/revisions", {
         "invoice_id": case["invoice"]["invoice"]["id"], "approved_by": "Sam",
         "reason": "Trying to go over budget", "amount": "650.00"})
 

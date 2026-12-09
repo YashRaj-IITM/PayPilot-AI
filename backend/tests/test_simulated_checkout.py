@@ -9,7 +9,7 @@ from app.models.payment_safety import SimulatedOrder
 
 SIMULATED = {"PAYMENT_MODE": "simulated"}
 MATCHING = {"invoice_number": "INV-1", "quote_reference": "Q-2041",
-            "currency": "USD", "amount": "480.00"}
+            "currency": "USD", "amount": "480.00", "payee": "billing@campusprint.example"}
 CHANGED = {**MATCHING, "amount": "540.00"}
 ORIGIN = {"Origin": "http://localhost:5173"}
 
