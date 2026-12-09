@@ -1,441 +1,445 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import { useCallback, useEffect, useState } from 'react'
 import {
-  Activity, ArrowUpRight, BarChart3, Bell,
-  CheckCircle2, ChevronDown, CircleDollarSign, Clock3,
-  CreditCard, FileText, LayoutDashboard, Loader2,
-  Package, Plus, RefreshCw, Search, ShieldCheck, Sparkles,
-  Truck, Wallet, X, Zap
+  CheckCircle2, CircleAlert, CircleHelp, CreditCard, FileText, History,
+  Loader2, Lock, RotateCcw, ShieldCheck, TriangleAlert, X
 } from 'lucide-react'
+import { api, money, storage } from './api'
 import './App.css'
 
-const API = 'http://127.0.0.1:5000/api'
+const CASE_KEY = 'paypilot.case'
+let paypalReturnHandled = false
 
-const money = (value, currency = 'USD') =>
-  new Intl.NumberFormat('en-US', {
-    style: 'currency', currency, maximumFractionDigits: 2
-  }).format(Number(value || 0))
+const caseLabel = title => {
+  const match = /\(([^)]+)\)\s*$/.exec(title || '')
+  const label = match ? match[1] : title
+  return label ? label.charAt(0).toUpperCase() + label.slice(1) : 'Case'
+}
 
-function App() {
-  const [procurements, setProcurements] = useState([])
-  const [selectedId, setSelectedId] = useState(null)
-  const [payments, setPayments] = useState([])
-  const [analysis, setAnalysis] = useState(null)
-  const [loading, setLoading] = useState(true)
+const caseChip = item => {
+  if (item.transaction_status === 'COMPLETED') return ['Paid', 'paid']
+  if (item.transaction_status === 'ORDER_CREATED' || item.transaction_status === 'ORDER_PENDING')
+    return ['Payment started', 'started']
+  if (item.check_status === 'HOLD') return ['On hold', 'hold']
+  if (item.check_status === 'MATCH') return ['Ready to pay', 'ready']
+  return ['Awaiting invoice', 'waiting']
+}
+
+const initialCaseId = () => {
+  const fromUrl = Number(new URLSearchParams(window.location.search).get('case'))
+  if (fromUrl) return fromUrl
+  const saved = Number(storage.get(CASE_KEY))
+  return saved || null
+}
+
+function FieldResult({ field, currency }) {
+  if (field.status === 'match') {
+    return <span className="result match"><CheckCircle2 size={15} aria-hidden /> Matches</span>
+  }
+  if (field.status === 'missing') {
+    return <span className="result missing"><CircleHelp size={15} aria-hidden /> Missing</span>
+  }
+  if (field.field === 'amount' && field.difference) {
+    const diff = Number(field.difference)
+    return (
+      <span className="result different">
+        <CircleAlert size={15} aria-hidden />
+        {diff > 0 ? '+' : '−'}{money(Math.abs(diff), currency)} {diff > 0 ? 'more' : 'less'}
+      </span>
+    )
+  }
+  return <span className="result different"><CircleAlert size={15} aria-hidden /> Different</span>
+}
+
+const shown = (field, value, currency) => {
+  if (value === null || value === undefined) return <em className="absent">not stated</em>
+  return field.field === 'amount' ? money(value, currency) : value
+}
+
+export default function App() {
+  const [cases, setCases] = useState([])
+  const [demoMode, setDemoMode] = useState(false)
+  const [selectedId, setSelectedId] = useState(initialCaseId)
+  const [view, setView] = useState(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [search, setSearch] = useState('')
-  const [activeNav, setActiveNav] = useState('Overview')
-  const [showCreate, setShowCreate] = useState(false)
-  const [form, setForm] = useState({
-    title: '', description: '', budget_amount: '', currency: 'USD'
+  const [invoiceForm, setInvoiceForm] = useState({
+    invoice_number: '', quote_reference: '', currency: 'USD', amount: ''
   })
+  const [revisionForm, setRevisionForm] = useState({ amount: '', approved_by: '', reason: '' })
 
-  const selected = procurements.find(p => p.id === selectedId) || procurements[0] || null
-  const quotes = selected?.quotes || []
-
-  const totalSpend = useMemo(() =>
-    payments.filter(p => p.status === 'COMPLETED')
-      .reduce((sum, p) => sum + Number(p.amount || 0), 0),
-  [payments])
-
-  const completedCount = payments.filter(p => p.status === 'COMPLETED').length
-  const filtered = procurements.filter(p =>
-    `${p.title} ${p.description}`.toLowerCase().includes(search.toLowerCase())
-  )
-
-  const request = useCallback(async (path, options = {}) => {
-    const response = await fetch(`${API}${path}`, {
-      ...options,
-      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
-    })
-
-    const data = await response.json().catch(() => ({}))
-
-    if (!response.ok || data.success === false) {
-      throw new Error(data.error || `Request failed (${response.status})`)
-    }
-
-    return data
+  const load = useCallback(async (id) => {
+    const list = await api('/cases')
+    setCases(list.cases)
+    setDemoMode(list.demo_mode)
+    const target = list.cases.some(c => c.id === id) ? id : list.cases[0]?.id
+    if (!target) { setView(null); return }
+    if (target !== id) setSelectedId(target)
+    const review = await api(`/procurements/${target}/review`)
+    setView(review)
+    storage.set(CASE_KEY, String(target))
+    const url = new URL(window.location.href)
+    url.searchParams.set('case', target)
+    window.history.replaceState({}, '', `${url.pathname}?${url.searchParams}`)
   }, [])
 
-  const loadData = useCallback(async (showLoading = false) => {
-    if (showLoading) setLoading(true)
-
-    try {
-      const data = await request('/procurements')
-      const list = data.procurements || []
-
-      setProcurements(list)
-
-      if (list.length && !list.some(p => p.id === selectedId)) {
-        setSelectedId(list[0].id)
-      }
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setLoading(false)
-    }
-  }, [request, selectedId])
-
-  const loadPayments = useCallback(async (id) => {
-    if (!id) return
-
-    try {
-      const data = await request(`/procurements/${id}/payments`)
-      setPayments(data.payments || data.transactions || [])
-    } catch {
-      setPayments([])
-    }
-  }, [request])
-
   useEffect(() => {
-    loadData()
-  }, [loadData])
-
-  useEffect(() => {
-    if (selectedId) loadPayments(selectedId)
-  }, [selectedId, loadPayments])
-
-  async function runAnalysis() {
-    if (!selected) return
-    setBusy('analysis')
-    setError('')
-    setNotice('')
-    try {
-      const data = await request(`/procurements/${selected.id}/analyze`, {
-        method: 'POST', body: JSON.stringify({})
-      })
-      setAnalysis(data)
-      setNotice('AI procurement analysis completed.')
-      await loadData()
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setBusy('')
-    }
-  }
-
-  async function approveQuote(quote) {
-    if (!selected) return
-    if (!window.confirm(`Approve ${quote.supplier_name} for ${money(quote.total_price, selected.currency)}?`)) return
-    setBusy('approval')
-    setError('')
-    setNotice('')
-    try {
-      const data = await request(`/procurements/${selected.id}/approve`, {
-        method: 'POST',
-        body: JSON.stringify({ quote_id: quote.id })
-      })
-      setNotice(`Approval recorded. Transaction #${data.transaction_id} created.`)
-      await loadData()
-      await loadPayments(selected.id)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setBusy('')
-    }
-  }
-
-  async function createPayment(transaction) {
-    setBusy('payment')
-    setError('')
-    try {
-      const data = await request(`/procurements/${selected.id}/payment/create`, {
-        method: 'POST',
-        body: JSON.stringify({ transaction_id: transaction.id })
-      })
-      if (!data.approval_url) throw new Error('PayPal approval URL was not returned.')
-      window.location.href = data.approval_url
-    } catch (err) {
-      setError(err.message)
-      setBusy('')
-    }
-  }
-
-  async function createProcurement(event) {
-    event.preventDefault()
-    setBusy('create')
-    setError('')
-    try {
-      const data = await request('/procurements', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...form,
-          budget_amount: Number(form.budget_amount)
-        })
-      })
-      setNotice('Procurement request created successfully.')
-      setShowCreate(false)
-      setForm({ title: '', description: '', budget_amount: '', currency: 'USD' })
-      await loadData()
-      if (data.procurement?.id) setSelectedId(data.procurement.id)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setBusy('')
-    }
-  }
-
-  useEffect(() => {
+    let active = true
     const params = new URLSearchParams(window.location.search)
+    const path = window.location.pathname
     const token = params.get('token')
     const transactionId = params.get('transaction_id')
-    if (!token || !transactionId) return
 
-    let cancelled = false
-
-    async function capture() {
-      setBusy('capture')
-
+    async function start() {
       try {
-        const data = await request(`/payments/${transactionId}/capture`, {
-          method: 'POST',
-          body: JSON.stringify({ order_id: token })
-        })
-
-        if (!cancelled) {
-          setNotice(data.message || 'PayPal payment captured successfully.')
-          window.history.replaceState({}, '', window.location.pathname)
-          await loadData()
-          if (selectedId) await loadPayments(selectedId)
+        if (!paypalReturnHandled && path.endsWith('/payment/success') && token && transactionId) {
+          paypalReturnHandled = true
+          setBusy('capture')
+          try {
+            const result = await api(`/payments/${transactionId}/capture`, {
+              method: 'POST', body: { order_id: token }
+            })
+            if (active) setNotice(`${result.message} Simulated vendor payment: no real money moved.`)
+          } catch (err) {
+            if (active) setError(`Back from PayPal, but the payment needs attention: ${err.message}`)
+          }
+          window.history.replaceState({}, '', '/')
+        } else if (!paypalReturnHandled && path.endsWith('/payment/cancel')) {
+          paypalReturnHandled = true
+          setNotice('You cancelled on PayPal, so no money moved. Pay again whenever you are ready: PayPilot reuses the same order rather than creating a second one.')
+          window.history.replaceState({}, '', '/')
         }
+        await load(selectedId)
       } catch (err) {
-        if (!cancelled) {
-          setError(`Payment return received, but capture needs attention: ${err.message}`)
-        }
+        if (active) setError(err.message)
       } finally {
-        if (!cancelled) setBusy('')
+        if (active) setBusy('')
       }
     }
+    start()
+    return () => { active = false }
+    // Runs once on page load; later loads are triggered by user actions.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
-    capture()
-    return () => { cancelled = true }
-  }, [request, loadData, loadPayments, selectedId])
+  async function run(label, action, success, nextCaseId) {
+    setBusy(label)
+    setError('')
+    setNotice('')
+    try {
+      const result = await action()
+      if (success) setNotice(typeof success === 'function' ? success(result) : success)
+      const target = typeof nextCaseId === 'function' ? nextCaseId(result) : selectedId
+      if (target !== selectedId) setSelectedId(target)
+      await load(target)
+      return result
+    } catch (err) {
+      setError(err.message)
+      await load(selectedId).catch(() => {})
+      return null
+    } finally {
+      setBusy('')
+    }
+  }
 
-  const statusClass = status => (status || 'DRAFT').toLowerCase().replaceAll('_', '-')
+  function chooseCase(id) {
+    setSelectedId(id)
+    setError('')
+    setNotice('')
+    setBusy('load')
+    load(id).catch(err => setError(err.message)).finally(() => setBusy(''))
+  }
+
+  const tx = view?.transaction
+  const check = view?.check
+  const currency = view?.procurement?.currency || 'USD'
+  const approvals = view?.approvals || []
+  const original = approvals.find(a => a.kind === 'ORIGINAL')
+  const current = approvals[approvals.length - 1]
+  const invoice = view?.latest_invoice
+  const canResolve = tx?.status === 'APPROVED' && check?.status === 'HOLD'
+  const quote = view?.approved_quote
+
+  function submitInvoice(event) {
+    event.preventDefault()
+    run('invoice', () => api(`/payments/${tx.id}/invoices`, {
+      method: 'POST',
+      body: { ...invoiceForm, entered_by: 'Treasurer (from vendor email)' }
+    }), result => result.check.status === 'MATCH'
+      ? 'Corrected invoice checked: it matches your approval. Checkout is available.'
+      : 'Corrected invoice checked: it still does not match, so checkout stays on hold.'
+    ).then(result => {
+      if (result) setInvoiceForm({ invoice_number: '', quote_reference: '', currency: 'USD', amount: '' })
+    })
+  }
+
+  function submitRevision(event) {
+    event.preventDefault()
+    run('revision', () => api(`/payments/${tx.id}/revisions`, {
+      method: 'POST', body: { ...revisionForm, invoice_id: invoice.id }
+    }), result => `New amount ${money(result.approval.amount, currency)} approved by ${result.approval.approved_by}. The original approval stays on record.`
+    ).then(result => {
+      if (result) setRevisionForm({ amount: '', approved_by: '', reason: '' })
+    })
+  }
+
+  async function pay() {
+    const result = await run('pay', () => api(`/procurements/${view.procurement.id}/payment/create`, {
+      method: 'POST', body: { transaction_id: tx.id }
+    }))
+    if (result?.approval_url) {
+      storage.set(CASE_KEY, String(view.procurement.id))
+      window.location.href = result.approval_url
+    }
+  }
+
+  function resetDemo() {
+    run('reset', () => api('/demo/reset', { method: 'POST' }),
+      'Demo cases reset.', result => result.case_ids[0])
+  }
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <a className="brand" href="#" onClick={() => setActiveNav('Overview')}>
-          <span className="brand-mark"><Zap size={22} fill="currentColor" /></span>
-          <span>paypilot<span className="brand-ai"> AI</span><small>PROCUREMENT INTELLIGENCE</small></span>
-        </a>
-
-        <div className="workspace-label">WORKSPACE</div>
-        <nav className="nav-list">
-          {[
-            ['Overview', LayoutDashboard],
-            ['Procurements', Package],
-            ['Supplier Analysis', BarChart3],
-            ['Approvals', ShieldCheck],
-            ['Payments', Wallet]
-          ].map(([label, Icon]) => (
-            <button key={label}
-              className={`nav-link ${activeNav === label ? 'active' : ''}`}
-              onClick={() => setActiveNav(label)}>
-              <Icon size={18} /><span>{label}</span>
-              {label === 'Approvals' && selected?.status === 'ANALYZED' &&
-                <span className="nav-dot" />}
+    <div className="page">
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark"><ShieldCheck size={20} aria-hidden /></span>
+          <span>PayPilot<small>Check the invoice before you pay</small></span>
+        </div>
+        <div className="top-actions">
+          <span className="pill">Demo · fictional data · PayPal Sandbox</span>
+          {demoMode && (
+            <button className="button ghost" onClick={resetDemo} disabled={!!busy}>
+              <RotateCcw size={15} aria-hidden /> Reset demo
             </button>
-          ))}
-        </nav>
-
-        <div className="sidebar-bottom">
-          <div className="sandbox-card">
-            <span className="sandbox-indicator" />
-            <div><strong>Sandbox environment</strong><small>PayPal test mode active</small></div>
-          </div>
-          <div className="profile">
-            <div className="avatar">PP</div>
-            <div><strong>Procurement Admin</strong><small>Workspace owner</small></div>
-            <ChevronDown size={16} />
-          </div>
+          )}
         </div>
-      </aside>
+      </header>
 
-      <main className="main-content">
-        <header className="topbar">
-          <div className="breadcrumb"><span>Workspace</span><span>/</span><strong>{activeNav}</strong></div>
-          <div className="top-actions">
-            <span className="environment-pill"><span /> SANDBOX</span>
-            <button className="icon-button" aria-label="Notifications"><Bell size={19} /></button>
-            <div className="top-avatar">PP</div>
-          </div>
-        </header>
+      <main className="content">
+        <p className="promise">
+          Before you pay, see exactly what changed since you approved the purchase.
+        </p>
 
-        <div className="page-content">
-          <div className="page-heading">
-            <div>
-              <div className="eyebrow"><Sparkles size={14} /> INTELLIGENT PROCUREMENT PLATFORM</div>
-              <h1>{activeNav === 'Overview' ? 'Procurement overview' : activeNav}</h1>
-              <p>Make smarter purchasing decisions. Let AI handle the analysis.</p>
-            </div>
-            <div className="heading-actions">
-              <button className="button button-secondary" onClick={loadData}>
-                <RefreshCw size={16} /> Refresh
-              </button>
-              <button className="button button-primary" onClick={() => setShowCreate(true)}>
-                <Plus size={17} /> New request
-              </button>
-            </div>
-          </div>
-
-          {error && <div className="alert alert-error"><X size={17} />{error}<button onClick={() => setError('')}><X size={15}/></button></div>}
-          {notice && <div className="alert alert-success"><CheckCircle2 size={17} />{notice}<button onClick={() => setNotice('')}><X size={15}/></button></div>}
-
-          <section className="stats-grid">
-            <div className="stat-card">
-              <div className="stat-top"><span>Total requests</span><span className="stat-icon purple"><FileText size={19}/></span></div>
-              <strong>{procurements.length}</strong>
-              <small><span className="muted">Across your workspace</span></small>
-            </div>
-            <div className="stat-card">
-              <div className="stat-top"><span>Completed payments</span><span className="stat-icon green"><CircleDollarSign size={19}/></span></div>
-              <strong>{completedCount}</strong>
-              <small><span className="positive"><ArrowUpRight size={13}/> Verified captures</span></small>
-            </div>
-            <div className="stat-card">
-              <div className="stat-top"><span>Total paid</span><span className="stat-icon blue"><Wallet size={19}/></span></div>
-              <strong>{money(totalSpend)}</strong>
-              <small><span className="muted">Sandbox transactions</span></small>
-            </div>
-            <div className="stat-card">
-              <div className="stat-top"><span>Active suppliers</span><span className="stat-icon orange"><Truck size={19}/></span></div>
-              <strong>{quotes.length}</strong>
-              <small><span className="muted">For selected request</span></small>
-            </div>
-          </section>
-
-          <section className="content-grid">
-            <div className="panel procurement-panel">
-              <div className="panel-heading">
-                <div><h2>Procurement requests</h2><p>Track and manage purchasing activity</p></div>
-                <button className="text-button" onClick={() => setActiveNav('Procurements')}>View all <ArrowUpRight size={14}/></button>
-              </div>
-              <div className="search-box"><Search size={16}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search requests..." /></div>
-
-              {loading ? <div className="empty-state"><Loader2 className="spin" />Loading procurements...</div> :
-                filtered.length === 0 ? <div className="empty-state">No procurement requests found.</div> :
-                <div className="request-list">
-                  {filtered.map(p => (
-                    <button key={p.id} className={`request-row ${selected?.id === p.id ? 'selected' : ''}`}
-                      onClick={() => { setSelectedId(p.id); setAnalysis(null) }}>
-                      <span className="request-icon"><Package size={19}/></span>
-                      <span className="request-info"><strong>{p.title}</strong><small>REQ-{String(p.id).padStart(4, '0')} · {p.quotes?.length || 0} supplier quotes</small></span>
-                      <span className={`status-badge ${statusClass(p.status)}`}>{p.status}</span>
-                      <span className="request-amount">{money(p.budget_amount, p.currency)}</span>
-                    </button>
-                  ))}
-                </div>
-              }
-            </div>
-
-            <div className="panel selected-panel">
-              <div className="panel-heading">
-                <div><h2>Request details</h2><p>Selected procurement</p></div>
-                {selected && <span className={`status-badge ${statusClass(selected.status)}`}>{selected.status}</span>}
-              </div>
-              {selected ? <>
-                <div className="selected-title">{selected.title}</div>
-                <p className="description">{selected.description}</p>
-                <div className="detail-metrics">
-                  <div><small>Approved budget</small><strong>{money(selected.budget_amount, selected.currency)}</strong></div>
-                  <div><small>Supplier quotes</small><strong>{quotes.length}</strong></div>
-                </div>
-                <div className="budget-track"><span style={{width: `${Math.min(100, quotes.length ? Math.max(...quotes.map(q => Number(q.total_price))) / Number(selected.budget_amount) * 100 : 0)}%`}} /></div>
-                <div className="budget-caption"><span>Highest quote vs budget</span><strong>{money(Math.max(0, ...quotes.map(q => Number(q.total_price))), selected.currency)}</strong></div>
-                <button className="button button-ai" onClick={runAnalysis} disabled={!!busy}>
-                  {busy === 'analysis' ? <Loader2 className="spin" size={16}/> : <Sparkles size={16}/>}
-                  {busy === 'analysis' ? 'Analyzing...' : 'Run AI analysis'}
+        {cases.length > 0 && (
+          <nav className="case-tabs" aria-label="Demo cases">
+            {cases.map(item => {
+              const [chip, tone] = caseChip(item)
+              return (
+                <button key={item.id}
+                  className={`case-tab ${item.id === view?.procurement?.id ? 'active' : ''}`}
+                  aria-current={item.id === view?.procurement?.id ? 'true' : undefined}
+                  onClick={() => chooseCase(item.id)} disabled={!!busy}>
+                  <span>{caseLabel(item.title)}</span>
+                  <span className={`chip ${tone}`}>{chip}</span>
                 </button>
-              </> : <div className="empty-state">Select a procurement request.</div>}
-            </div>
-          </section>
+              )
+            })}
+          </nav>
+        )}
 
-          <section className="panel quotes-panel">
-            <div className="panel-heading">
-              <div><h2>Supplier comparison</h2><p>Compare pricing, delivery and supplier value</p></div>
-              <span className="table-label"><Activity size={14}/> LIVE DATA</span>
-            </div>
-            {quotes.length ? <div className="table-wrap"><table>
-              <thead><tr><th>SUPPLIER</th><th>OFFER</th><th>UNIT PRICE</th><th>QUANTITY</th><th>TOTAL</th><th>DELIVERY</th><th>STATUS</th><th>ACTION</th></tr></thead>
-              <tbody>{quotes.map(q => (
-                <tr key={q.id}>
-                  <td><div className="supplier-cell"><span className="supplier-avatar">{q.supplier_name?.slice(0,1)}</span><strong>{q.supplier_name}</strong></div></td>
-                  <td className="offer-cell">{q.item_description}</td>
-                  <td>{money(q.unit_price, selected.currency)}</td>
-                  <td>{q.quantity}</td>
-                  <td className="price-cell">{money(q.total_price, selected.currency)}</td>
-                  <td><span className="delivery"><Clock3 size={14}/>{q.delivery_days} days</span></td>
-                  <td><span className="quote-status">{payments.some(p => Number(p.quote_id) === Number(q.id) && p.status === 'COMPLETED') ? 'Paid' : selected.status === 'PAID' ? 'Not selected' : selected.status === 'APPROVED' ? 'Awaiting payment' : 'Quoted'}</span></td>
-                  <td>{selected.status !== 'PAID' && selected.status !== 'APPROVED' ?
-                    <button className="small-action" disabled={!!busy || selected.status !== 'ANALYZED'} onClick={() => approveQuote(q)}>Approve</button> :
-                    <span className="muted">—</span>}</td>
-                </tr>
-              ))}</tbody>
-            </table></div> : <div className="empty-state">No supplier quotes yet.</div>}
-          </section>
-
-          <section className="bottom-grid">
-            <div className="panel ai-panel">
-              <div className="panel-heading">
-                <div><h2><Sparkles size={18}/> AI procurement intelligence</h2><p>Gemini-powered decision support</p></div>
-                <span className="ai-tag">GEMINI AI</span>
-              </div>
-              {analysis?.ai_insights ? <div className="ai-result">
-                <div className="ai-result-heading"><CheckCircle2 size={17}/> Analysis completed</div>
-                <div className="ai-meta">
-                  <span>{analysis.ai_insights?.provider || 'AI provider'}</span>
-                  <span>{analysis.ai_insights?.model || 'AI model'}</span>
-                </div>
-                <div className="ai-report">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                    {typeof analysis.ai_insights === 'string'
-                      ? analysis.ai_insights
-                      : analysis.ai_insights?.report || JSON.stringify(analysis.ai_insights, null, 2)}
-                  </ReactMarkdown>
-                </div>
-              </div> : <div className="ai-placeholder">
-                <div className="ai-orb"><Sparkles size={23}/></div>
-                <strong>Turn supplier data into decisions</strong>
-                <p>Run an AI analysis to receive supplier recommendations, risk observations and an explainable procurement assessment.</p>
-                <button className="text-button" onClick={runAnalysis} disabled={!selected || !!busy}>Analyze selected request <ArrowUpRight size={14}/></button>
-              </div>}
-            </div>
-
-            <div className="panel payment-panel">
-              <div className="panel-heading"><div><h2>Payment activity</h2><p>PayPal transaction records</p></div><CreditCard size={19} className="heading-icon"/></div>
-              {payments.length ? <div className="payment-list">{payments.map(p => (
-                <div className="payment-row" key={p.id}>
-                  <span className="payment-icon"><CreditCard size={17}/></span>
-                  <span className="payment-info"><strong>Transaction #{p.id}</strong><small>{p.paypal_capture_id ? `Capture ${p.paypal_capture_id}` : p.paypal_order_id || 'Awaiting checkout'}</small></span>
-                  <span className="payment-right"><strong>{money(p.amount, p.currency)}</strong><small className={`payment-status ${statusClass(p.status)}`}>{p.status}</small></span>
-                  {p.status === 'APPROVED' && <button className="small-action" disabled={!!busy} onClick={() => createPayment(p)}>Pay with PayPal</button>}
-                </div>
-              ))}</div> : <div className="empty-state">No payment transactions for this request.</div>}
-              <div className="payment-footer"><ShieldCheck size={15}/> Human approval required · PayPal Sandbox</div>
-            </div>
-          </section>
-
-          <footer className="footer"><span>© 2026 PayPilot AI</span><span><span className="footer-dot"/> All systems operational</span><span>Built for the PayPal AI Hackathon</span></footer>
+        <div aria-live="polite">
+          {error && <div className="alert error"><TriangleAlert size={17} aria-hidden /><span>{error}</span>
+            <button aria-label="Dismiss" onClick={() => setError('')}><X size={15} /></button></div>}
+          {notice && <div className="alert success"><CheckCircle2 size={17} aria-hidden /><span>{notice}</span>
+            <button aria-label="Dismiss" onClick={() => setNotice('')}><X size={15} /></button></div>}
         </div>
-      </main>
 
-      {showCreate && <div className="modal-backdrop" onClick={() => setShowCreate(false)}>
-        <form className="modal" onSubmit={createProcurement} onClick={e => e.stopPropagation()}>
-          <div className="modal-heading"><div><h2>New procurement request</h2><p>Describe what your business needs to purchase.</p></div><button type="button" className="icon-button" onClick={() => setShowCreate(false)}><X size={19}/></button></div>
-          <label>Request title<input required value={form.title} onChange={e => setForm({...form, title: e.target.value})} placeholder="e.g. Office laptop procurement"/></label>
-          <label>Description<textarea required rows="3" value={form.description} onChange={e => setForm({...form, description: e.target.value})} placeholder="Describe specifications and requirements..."/></label>
-          <div className="form-row"><label>Budget<input required type="number" min="0.01" step="0.01" value={form.budget_amount} onChange={e => setForm({...form, budget_amount: e.target.value})} placeholder="3000"/></label><label>Currency<select value={form.currency} onChange={e => setForm({...form, currency: e.target.value})}><option>USD</option><option>EUR</option><option>GBP</option><option>INR</option></select></label></div>
-          <div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setShowCreate(false)}>Cancel</button><button className="button button-primary" disabled={!!busy}>{busy === 'create' ? 'Creating...' : 'Create request'}</button></div>
-        </form>
-      </div>}
+        {!view && busy && <div className="empty"><Loader2 className="spin" /> Loading…</div>}
+        {!view && !busy && <div className="empty">No purchases yet. Start the backend with PAYPILOT_DEMO_MODE=true to load the demo cases.</div>}
+
+        {view && (
+          <div className="layout">
+            <section className="main-col">
+              <div className="card">
+                <div className="card-head">
+                  <div>
+                    <p className="eyebrow">{view.procurement.title}</p>
+                    <h1>Would you pay this invoice?</h1>
+                  </div>
+                  {invoice && <span className="invoice-tag"><FileText size={15} aria-hidden /> {invoice.invoice_number || `Invoice #${invoice.id}`}</span>}
+                </div>
+
+                {!check && <p className="muted">No invoice has been received for this approval yet. Checkout stays on hold.</p>}
+
+                {check && (
+                  <>
+                    <div className={`verdict ${check.status === 'MATCH' ? 'ok' : 'hold'}`} role="status">
+                      {check.status === 'MATCH'
+                        ? <CheckCircle2 size={22} aria-hidden />
+                        : <Lock size={22} aria-hidden />}
+                      <div>
+                        <strong>{check.headline}</strong>
+                        {check.next_action && <p>{check.next_action}</p>}
+                      </div>
+                    </div>
+
+                    <table className="compare">
+                      <caption className="sr-only">Approved quote compared with the invoice</caption>
+                      <thead>
+                        <tr><th scope="col">Field</th><th scope="col">You approved</th><th scope="col">Invoice says</th><th scope="col">Result</th></tr>
+                      </thead>
+                      <tbody>
+                        {check.fields.map(field => (
+                          <tr key={field.field} className={field.status !== 'match' ? 'flagged' : ''}>
+                            <th scope="row">{field.label}</th>
+                            <td>{shown(field, field.approved, currency)}</td>
+                            <td>{shown(field, field.invoiced, currency)}</td>
+                            <td><FieldResult field={field} currency={currency} /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+
+                    {check.fields.filter(f => f.status !== 'match').map(field => (
+                      <p className="explain" key={field.field}><CircleAlert size={15} aria-hidden /> {field.explanation}</p>
+                    ))}
+
+                    {check.budget_check?.note && (
+                      <p className="budget-note">
+                        <strong>Budget {money(check.budget_check.budget, currency)}.</strong> {check.budget_check.note}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {canResolve && (
+                <div className={`resolve ${check.revision_allowed ? 'two' : ''}`}>
+                  <form className="card" onSubmit={submitInvoice}>
+                    <h2>The vendor sent a corrected invoice</h2>
+                    <p className="muted">Enter it exactly as written. PayPilot checks it against your approval again.</p>
+                    <div className="grid2">
+                      <label>Invoice number
+                        <input value={invoiceForm.invoice_number} placeholder="e.g. INV-3302-B"
+                          onChange={e => setInvoiceForm({ ...invoiceForm, invoice_number: e.target.value })} />
+                      </label>
+                      <label>Quote reference
+                        <input value={invoiceForm.quote_reference} placeholder={current?.quote_reference ? `e.g. ${current.quote_reference}` : ''}
+                          onChange={e => setInvoiceForm({ ...invoiceForm, quote_reference: e.target.value })} />
+                      </label>
+                      <label>Currency
+                        <select value={invoiceForm.currency}
+                          onChange={e => setInvoiceForm({ ...invoiceForm, currency: e.target.value })}>
+                          <option value="USD">USD</option>
+                          <option value="">Not stated</option>
+                        </select>
+                      </label>
+                      <label>Total
+                        <input inputMode="decimal" value={invoiceForm.amount} placeholder="e.g. 480.00"
+                          onChange={e => setInvoiceForm({ ...invoiceForm, amount: e.target.value })} />
+                      </label>
+                    </div>
+                    <p className="hint">Leave a field empty if the invoice doesn't state it.</p>
+                    <button className="button secondary" disabled={!!busy}>
+                      {busy === 'invoice' ? <Loader2 className="spin" size={15} /> : <FileText size={15} aria-hidden />}
+                      Check corrected invoice
+                    </button>
+                  </form>
+
+                  {check.revision_allowed && (
+                    <form className="card" onSubmit={submitRevision}>
+                      <h2>The new amount is legitimate</h2>
+                      <p className="muted">
+                        Only do this after confirming the change with the vendor. Your original
+                        {original && <> {money(original.amount, currency)} approval by {original.approved_by}</>} stays on record.
+                      </p>
+                      <label>Type the new total exactly
+                        <input required inputMode="decimal" value={revisionForm.amount}
+                          placeholder={invoice?.amount ? Number(invoice.amount).toFixed(2) : ''}
+                          onChange={e => setRevisionForm({ ...revisionForm, amount: e.target.value })} />
+                      </label>
+                      <label>Your name
+                        <input required minLength={2} value={revisionForm.approved_by}
+                          onChange={e => setRevisionForm({ ...revisionForm, approved_by: e.target.value })} />
+                      </label>
+                      <label>Why is the change legitimate?
+                        <textarea required minLength={10} rows={2} value={revisionForm.reason}
+                          placeholder="e.g. Confirmed by phone: we added lamination"
+                          onChange={e => setRevisionForm({ ...revisionForm, reason: e.target.value })} />
+                      </label>
+                      <button className="button warn" disabled={!!busy}>
+                        Approve {invoice?.amount ? money(invoice.amount, currency) : 'new amount'}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
+
+              {tx && (
+                <div className="card checkout">
+                  <div>
+                    <h2>Payment</h2>
+                    <p className="muted">
+                      Simulated vendor payment through PayPal Sandbox. Payment orders created
+                      for this purchase: <strong data-testid="orders-created">{view.checkout.orders_created}</strong>
+                    </p>
+                    {!view.checkout.allowed && tx.status !== 'COMPLETED' && (
+                      <ul className="reasons">
+                        {view.checkout.reasons.map(reason => <li key={reason}><Lock size={13} aria-hidden /> {reason}</li>)}
+                      </ul>
+                    )}
+                  </div>
+                  {tx.status === 'COMPLETED' ? (
+                    <span className="paid"><CheckCircle2 size={18} aria-hidden /> Paid {money(tx.amount, currency)} · capture {tx.paypal_capture_id}</span>
+                  ) : (
+                    <button className="button primary" onClick={pay} disabled={!!busy || !view.checkout.allowed}>
+                      {busy === 'pay' ? <Loader2 className="spin" size={16} /> : <CreditCard size={16} aria-hidden />}
+                      {view.checkout.allowed
+                        ? `${tx.status === 'ORDER_CREATED' ? 'Continue' : 'Pay vendor'} ${money(tx.amount, currency)}`
+                        : 'Checkout on hold'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+
+            <aside className="side-col">
+              {quote && (
+                <div className="card">
+                  <h2>What you approved</h2>
+                  <dl className="facts">
+                    <div><dt>Vendor</dt><dd>{quote.supplier_name}</dd></div>
+                    <div><dt>Item</dt><dd>{quote.item_description}</dd></div>
+                    <div><dt>Quote</dt><dd>{current?.quote_reference}</dd></div>
+                    <div><dt>Budget</dt><dd>{money(view.procurement.budget_amount, currency)}</dd></div>
+                  </dl>
+                  <ol className="approvals">
+                    {approvals.map(a => (
+                      <li key={a.id} className={a.kind.toLowerCase()}>
+                        <strong>{a.kind === 'ORIGINAL' ? 'Original approval' : 'Approved change'}: {money(a.amount, a.currency)}</strong>
+                        <span>{a.approved_by}{a.previous_amount ? ` · was ${money(a.previous_amount, a.currency)}` : ''}</span>
+                        {a.reason && <span className="muted">“{a.reason}”</span>}
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+
+              <div className="card">
+                <h2><History size={17} aria-hidden /> Decision history</h2>
+                <ol className="timeline">
+                  {[...view.events].reverse().map(event => (
+                    <li key={event.id} className={`ev-${event.event_type.toLowerCase()}`}>
+                      <time dateTime={event.created_at}>
+                        {new Date(event.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                      </time>
+                      <p>{event.message}</p>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </aside>
+          </div>
+        )}
+
+        <footer className="limits">
+          <strong>What PayPilot can't do.</strong> It compares an invoice with what you approved;
+          it cannot tell whether a vendor is honest, and a matching invoice can still be fraudulent.
+          There is no login, so approver names are typed, not verified. Payments are simulated in
+          PayPal Sandbox and go to PayPilot's test merchant account, not to the vendor. All names and
+          amounts in the demo are fictional.
+        </footer>
+      </main>
     </div>
   )
 }
-
-export default App

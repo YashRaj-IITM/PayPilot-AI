@@ -5,7 +5,17 @@ Invoice: what the vendor asked to be paid, exactly as entered.
 DecisionEvent: a plain-language history of every check and decision.
 """
 from app import db
+from datetime import timezone
+
 from app.models.procurement import utc_now
+
+
+def iso_utc(value):
+    """SQLite drops the timezone; stored values are UTC, so say so explicitly
+    or browsers will read them as local time."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
 
 
 class ApprovalRecord(db.Model):
@@ -50,7 +60,7 @@ class ApprovalRecord(db.Model):
             "previous_amount": (
                 str(self.previous_amount) if self.previous_amount is not None else None
             ),
-            "created_at": self.created_at.isoformat(),
+            "created_at": iso_utc(self.created_at),
         }
 
 
@@ -82,7 +92,7 @@ class Invoice(db.Model):
             "amount": str(self.amount) if self.amount is not None else None,
             "currency": self.currency,
             "entered_by": self.entered_by,
-            "created_at": self.created_at.isoformat(),
+            "created_at": iso_utc(self.created_at),
         }
 
 
@@ -111,5 +121,5 @@ class DecisionEvent(db.Model):
             "message": self.message,
             "actor": self.actor,
             "data": self.data,
-            "created_at": self.created_at.isoformat(),
+            "created_at": iso_utc(self.created_at),
         }
