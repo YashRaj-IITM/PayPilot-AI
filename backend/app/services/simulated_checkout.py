@@ -44,6 +44,7 @@ def create_order(amount, currency, description, procurement_id,
     order = SimulatedOrder(
         id=order_id,
         request_id=request_id,
+        transaction_id=transaction_id,
         amount=amount,
         currency=currency,
         description=(description or "")[:200],

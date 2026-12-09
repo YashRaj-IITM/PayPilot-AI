@@ -21,15 +21,18 @@ recorded in a plain-language history.
 
 ## Try the demo
 
-With demo mode on, the app opens on three fictional cases:
+With demo mode on, every visitor gets a **private copy** of four fictional
+cases. One judge's edits, payments or resets never change what another judge
+sees, and an edit made from an out-of-date browser tab is rejected.
 
 | Case | What you see |
 |---|---|
-| Amount changed | $540 invoice for a $480 approval: held, with the $60 difference highlighted. Fix it with a corrected invoice or by approving the new amount. |
+| Amount changed | A $540 invoice for a $480 approval. It's held, with the $60 difference highlighted, even though it's within the $600 budget. Fix it with a corrected invoice, or approve the new amount. |
+| Recipient changed | A $480 invoice that asks you to pay a different account. The invoice is shown first, the way a treasurer would see it. **Try simulated payment** really calls checkout; the server holds it and creates no order. An approved new amount can never clear a changed recipient. |
 | Matching invoice | Checkout is available. |
 | Total missing | Held until the vendor sends an invoice that states its total. |
 
-**Reset demo** restores all three cases.
+**Reset my demo** restores your own four cases.
 
 **Checkout modes.** With no PayPal keys, the app uses **simulated checkout**: a
 clearly labelled stand-in for PayPal's approval page, so anyone can finish the
@@ -39,16 +42,17 @@ Sandbox** instead. Set `PAYMENT_MODE` to choose explicitly.
 
 ## What it checks, and what it can't
 
-PayPilot checks three fields exactly, with no AI and no scoring:
+PayPilot checks four fields exactly, with no AI and no scoring:
 
 - the **total**
 - the **currency**
 - the **quote reference**
+- the **pay-to account**
 
 Any difference or missing field holds checkout. There are two ways to resolve a hold:
 
 - **Corrected invoice:** enter the vendor's new invoice. It is checked again from scratch.
-- **Approve the new amount:** this only works when the total is the only difference, and the new total is within budget. You type the new total exactly, plus your name and a reason. The original approval stays on record next to the change.
+- **Approve the new amount:** this only works when the total is the only difference, and the new total is within budget. You type the new total exactly, plus your name (self-reported) and a reason. The original approval stays on record next to the change. It can never clear a changed recipient.
 
 Checkout is also safe to retry. A double click, a timeout, or cancelling on PayPal and paying again never creates a second payment order:
 
@@ -59,7 +63,8 @@ Checkout is also safe to retry. A double click, a timeout, or cancelling on PayP
 **Limitations**
 
 - A matching invoice can still come from a dishonest vendor. PayPilot catches discrepancies; it does not detect fraud.
-- There is no login, so approver names are typed, not verified.
+- There is no login, so approver names are self-reported, not verified.
+- PayPilot checks that the pay-to account matches the approval; it does not yet make PayPal send the money to that account.
 - Payments are **simulated vendor payments** in PayPal Sandbox. The money goes to PayPilot's Sandbox merchant account, not to the vendor.
 - It supports USD only.
 
@@ -95,6 +100,8 @@ Every test uses its own temporary database. Test files are labelled by what they
 - `test_review_regressions_mocked_paypal.py` reproduces the issues an
   independent code review found (race conditions, a timeout followed by a
   refusal, odd amounts, a mismatched capture) and checks they stay fixed.
+- `test_workspaces_and_recipient.py` covers private demo workspaces (two
+  visitors at once), stale-tab protection and the changed-recipient case.
 - `test_simulated_checkout.py` covers the built-in simulated checkout, the
   automatic return links and serving the frontend from Flask.
 - `*_mocked_paypal.py` replaces PayPal with an in-process fake. These tests cover:
@@ -127,11 +134,11 @@ Then set these environment variables:
   through PayPal Sandbox. Without them, checkout is simulated.
 
 SQLite on free hosting is reset when the service restarts, which is fine for
-the demo. Only enable `PAYPILOT_DEMO_MODE` where the database holds demo data,
-because **Reset demo** erases it.
+the demo: each visitor simply gets fresh cases. In demo mode, visitors only
+ever see their own fictional cases, and **Reset my demo** only rebuilds those.
 
-If the frontend and API are hosted separately, build the frontend with
-`VITE_API_URL=https://<api>/api` and set `FRONTEND_ORIGINS=https://<site>`.
+Keep the frontend and API on one service (as the Dockerfile does): the private
+demo session uses a same-site cookie.
 
 ## What was built when
 
@@ -154,6 +161,8 @@ This round added:
 - safe checkout retries
 - the invoice review screen, which replaces the dashboard
 - the demo cases and simulated checkout
+- private demo workspaces per visitor and stale-tab protection
+- the pay-to (recipient) check
 - one-service deployment
 - tests that use an isolated database (the old test erased the development database)
 - analysis that works without Gemini (the old analysis route never enabled approval)
@@ -167,7 +176,8 @@ The later commits contain these changes.
 - PayPal REST API (Sandbox)
 - Google Gemini (optional)
 - pytest and Playwright (testing)
-- AI assistance: Claude (Anthropic) helped audit the November code and design,
-  write and test the SafeSpace changes.
+- AI assistance: Claude (Anthropic) audited the November code and wrote and
+  tested the SafeSpace changes. ChatGPT (OpenAI) co-led the design and built
+  a prototype whose per-visitor isolation and layout ideas were adopted.
 
 All names, quotes and invoices in the demo are fictional.

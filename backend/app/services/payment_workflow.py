@@ -143,11 +143,13 @@ def check_invoice(transaction, invoice):
             "amount": approval.amount,
             "currency": approval.currency,
             "quote_reference": approval.quote_reference,
+            "payee": approval.payee,
         },
         invoice={
             "amount": invoice.amount,
             "currency": invoice.currency,
             "quote_reference": invoice.quote_reference,
+            "payee": invoice.payee,
         },
         budget_amount=procurement.budget_amount,
     )
@@ -214,6 +216,7 @@ def approve_quote(procurement, quote_id, approved_by, reason=None):
         amount=amount,
         currency=procurement.currency,
         quote_reference=reference,
+        payee=quote.payee,
         approved_by=approved_by,
         reason=reason,
     )
@@ -256,6 +259,7 @@ def receive_invoice(transaction, data, entered_by=None):
         quote_reference=_clean(data.get("quote_reference"), "Quote reference", 50),
         amount=_money_or_none(data.get("amount"), "Invoice total"),
         currency=currency.upper() if currency else None,
+        payee=_clean(data.get("payee"), "Pay to", 150),
         entered_by=_clean(entered_by, "Entered by", 100),
     )
     db.session.add(invoice)
@@ -370,6 +374,7 @@ def approve_revision(transaction, invoice_id, approved_by, reason, typed_amount)
         amount=invoice.amount,
         currency=previous.currency,
         quote_reference=previous.quote_reference,
+        payee=previous.payee,
         approved_by=approved_by,
         reason=reason,
         invoice_id=invoice.id,
@@ -438,6 +443,25 @@ def evaluate_checkout(transaction):
 
 # ------------------------------------------------------------------- views
 
+def case_version(procurement_id):
+    """Changes whenever anything happens to the case; used to reject edits
+    made from an out-of-date browser tab."""
+    latest = (DecisionEvent.query.filter_by(procurement_id=procurement_id)
+              .order_by(DecisionEvent.id.desc()).first())
+    return latest.id if latest else 0
+
+
+def ensure_current(procurement_id, expected_version):
+    if expected_version is None:
+        return
+    if isinstance(expected_version, bool) or not isinstance(expected_version, int) \
+            or expected_version != case_version(procurement_id):
+        raise WorkflowError(
+            "This case changed in another tab or window. Nothing was saved; "
+            "the latest version is shown now.", status=409, stale=True,
+        )
+
+
 def case_view(procurement):
     transaction = active_transaction(procurement) or (
         PaymentTransaction.query.filter_by(procurement_id=procurement.id)
@@ -460,6 +484,7 @@ def case_view(procurement):
             "orders_created": 0,
         },
         "events": [event.to_dict() for event in events],
+        "version": events[-1].id if events else 0,
     }
     if transaction is None:
         return view
@@ -502,5 +527,11 @@ def case_summary(procurement):
         "status": procurement.status,
         "budget_amount": str(procurement.budget_amount),
         "check_status": view["check"]["status"] if view["check"] else None,
+        # The changed-recipient case is shown invoice-first; its tab should not
+        # give the answer away before the first payment attempt.
+        "unreviewed": bool(
+            view["check"] and view["check"]["problem_fields"] == ["payee"]
+            and not any(e["event_type"] == "CHECKOUT_HELD" for e in view["events"])
+        ),
         "transaction_status": (view["transaction"] or {}).get("status"),
     }

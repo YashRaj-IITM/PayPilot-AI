@@ -8,7 +8,8 @@ from app.models.payment_safety import (
     ApprovalRecord,
     Invoice,
     DecisionEvent,
-    SimulatedOrder
+    SimulatedOrder,
+    DemoWorkspace
 )
 
 __all__ = [
@@ -19,5 +20,6 @@ __all__ = [
     "ApprovalRecord",
     "Invoice",
     "DecisionEvent",
-    "SimulatedOrder"
+    "SimulatedOrder",
+    "DemoWorkspace"
 ]

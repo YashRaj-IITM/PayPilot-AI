@@ -3,6 +3,9 @@ from flask import Blueprint, request, jsonify
 
 from app import db
 from app.models.procurement import ProcurementRequest, SupplierQuote, AIAnalysis
+from app.services.workspace import (
+    current_workspace_id, procurement_in_scope, procurements_query,
+)
 
 procurement_bp = Blueprint("procurement", __name__)
 
@@ -102,7 +105,8 @@ def create_procurement():
             description=description,
             budget_amount=budget,
             currency=currency,
-            status="DRAFT"
+            status="DRAFT",
+            workspace_id=current_workspace_id()
         )
 
         db.session.add(procurement)
@@ -138,7 +142,7 @@ def create_procurement():
 
 @procurement_bp.route("/procurements", methods=["GET"])
 def list_procurements():
-    records = ProcurementRequest.query.order_by(
+    records = procurements_query().order_by(
         ProcurementRequest.created_at.desc()
     ).all()
 
@@ -151,7 +155,7 @@ def list_procurements():
 
 @procurement_bp.route("/procurements/<int:procurement_id>", methods=["GET"])
 def get_procurement(procurement_id):
-    procurement = db.session.get(ProcurementRequest, procurement_id)
+    procurement = procurement_in_scope(procurement_id)
 
     if procurement is None:
         return jsonify({
@@ -170,7 +174,7 @@ def get_procurement(procurement_id):
     methods=["POST"]
 )
 def add_supplier_quote(procurement_id):
-    procurement = db.session.get(ProcurementRequest, procurement_id)
+    procurement = procurement_in_scope(procurement_id)
 
     if procurement is None:
         return jsonify({
@@ -219,7 +223,7 @@ def analyze_procurement_request(procurement_id):
 
     from app.services.procurement_intelligence import analyze_procurement
 
-    procurement = db.session.get(ProcurementRequest, procurement_id)
+    procurement = procurement_in_scope(procurement_id)
 
     if procurement is None:
         return jsonify({

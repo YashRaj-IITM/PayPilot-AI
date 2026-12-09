@@ -12,10 +12,12 @@ from app.models.procurement import (
     PaymentTransaction,
 )
 from app.services.checkout_urls import checkout_urls
+from app.services.workspace import procurement_in_scope, transaction_in_scope
 from app.services.invoice_check import format_money
 from app.services.payment_workflow import (
     WorkflowError,
     approve_quote,
+    ensure_current,
     evaluate_checkout,
     record_event,
 )
@@ -64,7 +66,7 @@ def _error(message, status, **extra):
 )
 def approve_procurement(procurement_id):
     data = request.get_json(silent=True) or {}
-    procurement = db.session.get(ProcurementRequest, procurement_id)
+    procurement = procurement_in_scope(procurement_id)
 
     if procurement is None:
         return _error("Procurement not found.", 404)
@@ -146,13 +148,18 @@ def create_payment_order(procurement_id):
     if isinstance(transaction_id, bool) or not isinstance(transaction_id, int):
         return _error("A valid transaction_id is required.", 400)
 
-    transaction = db.session.get(PaymentTransaction, transaction_id)
+    transaction = transaction_in_scope(transaction_id)
 
     if transaction is None or transaction.procurement_id != procurement_id:
         return _error("Approved payment transaction not found.", 404)
 
     if transaction.status == "COMPLETED":
         return _error("This purchase has already been paid.", 409)
+
+    try:
+        ensure_current(procurement_id, data.get("expected_version"))
+    except WorkflowError as error:
+        return _error(str(error), error.status, **error.extra)
 
     if not transaction.approval_confirmed or transaction.status not in {
         "APPROVED", "ORDER_PENDING", "ORDER_CREATED"
@@ -402,7 +409,7 @@ def _hold_response(transaction):
     methods=["POST"],
 )
 def capture_payment(transaction_id):
-    transaction = db.session.get(PaymentTransaction, transaction_id)
+    transaction = transaction_in_scope(transaction_id)
 
     if transaction is None:
         return _error("Payment transaction not found.", 404)
@@ -534,7 +541,7 @@ def capture_payment(transaction_id):
     methods=["GET"],
 )
 def payment_history(procurement_id):
-    procurement = db.session.get(ProcurementRequest, procurement_id)
+    procurement = procurement_in_scope(procurement_id)
 
     if procurement is None:
         return _error("Procurement not found.", 404)

@@ -7,7 +7,12 @@ from app.services.payment_workflow import (
     approve_revision,
     case_summary,
     case_view,
+    ensure_current,
     receive_invoice,
+)
+from app.services.workspace import (
+    current_workspace_id, procurement_in_scope, procurements_query,
+    simulated_order_in_scope, transaction_in_scope,
 )
 
 invoices_bp = Blueprint("invoices", __name__)
@@ -19,7 +24,7 @@ def _error(message, status, **extra):
 
 @invoices_bp.route("/cases", methods=["GET"])
 def list_cases():
-    records = ProcurementRequest.query.order_by(ProcurementRequest.id.asc()).all()
+    records = procurements_query().order_by(ProcurementRequest.id.asc()).all()
     return jsonify({
         "success": True,
         "demo_mode": bool(current_app.config.get("DEMO_MODE")),
@@ -30,7 +35,7 @@ def list_cases():
 
 @invoices_bp.route("/procurements/<int:procurement_id>/review", methods=["GET"])
 def review(procurement_id):
-    procurement = db.session.get(ProcurementRequest, procurement_id)
+    procurement = procurement_in_scope(procurement_id)
     if procurement is None:
         return _error("Procurement request not found.", 404)
     return jsonify({"success": True, **case_view(procurement)}), 200
@@ -38,19 +43,21 @@ def review(procurement_id):
 
 @invoices_bp.route("/payments/<int:transaction_id>/invoices", methods=["POST"])
 def add_invoice(transaction_id):
-    transaction = db.session.get(PaymentTransaction, transaction_id)
+    transaction = transaction_in_scope(transaction_id)
     if transaction is None:
         return _error("Payment transaction not found.", 404)
 
     data = request.get_json(silent=True)
     try:
+        if isinstance(data, dict):
+            ensure_current(transaction.procurement_id, data.get("expected_version"))
         invoice, check = receive_invoice(
             transaction, data if data is not None else {},
             entered_by=(data or {}).get("entered_by") if isinstance(data, dict) else None,
         )
     except WorkflowError as error:
         db.session.rollback()
-        return _error(str(error), error.status)
+        return _error(str(error), error.status, **error.extra)
 
     return jsonify({
         "success": True,
@@ -61,7 +68,7 @@ def add_invoice(transaction_id):
 
 @invoices_bp.route("/payments/<int:transaction_id>/revisions", methods=["POST"])
 def add_revision(transaction_id):
-    transaction = db.session.get(PaymentTransaction, transaction_id)
+    transaction = transaction_in_scope(transaction_id)
     if transaction is None:
         return _error("Payment transaction not found.", 404)
 
@@ -71,6 +78,7 @@ def add_revision(transaction_id):
         return _error("A valid invoice_id is required.", 400)
 
     try:
+        ensure_current(transaction.procurement_id, data.get("expected_version"))
         revision = approve_revision(
             transaction,
             invoice_id,
@@ -80,7 +88,7 @@ def add_revision(transaction_id):
         )
     except WorkflowError as error:
         db.session.rollback()
-        return _error(str(error), error.status)
+        return _error(str(error), error.status, **error.extra)
 
     return jsonify({"success": True, "approval": revision.to_dict()}), 201
 
@@ -90,8 +98,8 @@ def reset_demo():
     if not current_app.config.get("DEMO_MODE"):
         return _error("Demo mode is off.", 404)
 
-    from app.services.demo_seed import reset_and_seed
-    case_ids = reset_and_seed()
+    from app.services.demo_seed import reset_workspace
+    case_ids = reset_workspace(current_workspace_id())
     return jsonify({"success": True, "case_ids": case_ids}), 200
 
 
@@ -107,7 +115,7 @@ def simulated_order(order_id):
     if refusal:
         return refusal
     from app.models.payment_safety import SimulatedOrder
-    order = db.session.get(SimulatedOrder, order_id)
+    order = simulated_order_in_scope(order_id)
     if order is None:
         return _error("Simulated order not found.", 404)
     return jsonify({"success": True, "order": order.to_dict()}), 200
@@ -122,6 +130,8 @@ def simulated_decision(order_id, decision):
         return _error("Unknown decision.", 404)
     from app.services.paypal_service import PayPalError
     from app.services.simulated_checkout import payer_decision
+    if simulated_order_in_scope(order_id) is None:
+        return _error("Simulated order not found.", 404)
     try:
         redirect_url = payer_decision(order_id, approve=decision == "approve")
     except PayPalError as error:

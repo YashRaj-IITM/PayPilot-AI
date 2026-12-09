@@ -22,6 +22,9 @@ class ProcurementRequest(db.Model):
         default="DRAFT"
     )
 
+    # Demo mode: each visitor works in a private workspace.
+    workspace_id = db.Column(db.Integer, nullable=True, index=True)
+
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=utc_now,
@@ -77,6 +80,9 @@ class SupplierQuote(db.Model):
     # against the reference that was approved.
     reference = db.Column(db.String(50), nullable=True)
 
+    # Where the vendor asked to be paid when quoting (e.g. a PayPal email).
+    payee = db.Column(db.String(150), nullable=True)
+
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=utc_now,
@@ -94,7 +100,8 @@ class SupplierQuote(db.Model):
             "total_price": str(self.total_price),
             "delivery_days": self.delivery_days,
             "source_url": self.source_url,
-            "reference": self.reference
+            "reference": self.reference,
+            "payee": self.payee
         }
 
 

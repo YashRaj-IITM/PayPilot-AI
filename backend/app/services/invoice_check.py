@@ -119,6 +119,34 @@ def compare_invoice(approved, invoice, budget_amount):
             "status": "match", "explanation": "Refers to the quote you approved.",
         })
 
+    # Pay-to account: only checked when the approval recorded one.
+    approved_payee = _clean_text(approved.get("payee"))
+    if approved_payee:
+        invoice_payee = _clean_text(invoice.get("payee"))
+        if invoice_payee is None:
+            fields.append({
+                "field": "payee", "label": "Pay to",
+                "approved": approved_payee, "invoiced": None, "status": "missing",
+                "explanation": "This invoice does not say who should be paid.",
+            })
+        elif invoice_payee.casefold() != approved_payee.casefold():
+            fields.append({
+                "field": "payee", "label": "Pay to",
+                "approved": approved_payee, "invoiced": invoice_payee,
+                "status": "different",
+                "explanation": (
+                    f"This invoice asks you to pay {invoice_payee}, but the quote you "
+                    f"approved pays {approved_payee}. Changed payment details are a "
+                    "common invoice-fraud pattern."
+                ),
+            })
+        else:
+            fields.append({
+                "field": "payee", "label": "Pay to",
+                "approved": approved_payee, "invoiced": invoice_payee,
+                "status": "match", "explanation": "Same recipient as your approval.",
+            })
+
     problems = [f for f in fields if f["status"] != "match"]
     status = MATCH if not problems else HOLD
 
@@ -161,8 +189,13 @@ def _headline(status, problems, difference, currency):
         direction = "more" if difference > 0 else "less"
         return (f"On hold: this invoice asks for "
                 f"{format_money(abs(difference), currency)} {direction} than you approved.")
+    if len(problems) == 1 and problems[0]["field"] == "payee" \
+            and problems[0]["status"] == "different":
+        return ("On hold: this invoice asks you to pay a different account than "
+                "the one you approved.")
     if len(problems) == 1 and problems[0]["status"] == "missing":
-        return f"On hold: the invoice is missing its {problems[0]['label'].lower()}."
+        label = "recipient" if problems[0]["field"] == "payee" else problems[0]["label"].lower()
+        return f"On hold: the invoice is missing its {label}."
     labels = ", ".join(p["label"].lower() for p in problems)
     return f"On hold: the invoice does not match your approval ({labels})."
 
@@ -178,6 +211,13 @@ def _next_action(problems, difference, currency):
             f"Ask the vendor to confirm the {word} {extra} using the contact details "
             "on your approved quote, not the ones on this invoice. Then enter their "
             "corrected invoice, or approve the new amount if the change is legitimate."
+        )
+    if any(p["field"] == "payee" and p["status"] == "different" for p in problems):
+        return (
+            "Do not pay the new account. Contact the vendor using the phone number "
+            "or email on your approved quote, not the ones on this invoice, and ask "
+            "them to confirm where to pay. Then enter their corrected invoice. "
+            "Approving a new amount cannot clear a changed recipient."
         )
     if all(p["status"] == "missing" for p in problems):
         missing = ", ".join(p["label"].lower() for p in problems)

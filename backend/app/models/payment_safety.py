@@ -37,6 +37,7 @@ class ApprovalRecord(db.Model):
     amount = db.Column(db.Numeric(12, 2), nullable=False)
     currency = db.Column(db.String(3), nullable=False)
     quote_reference = db.Column(db.String(50), nullable=False)
+    payee = db.Column(db.String(150), nullable=True)
 
     # There is no login in this prototype: this is the name the person typed.
     approved_by = db.Column(db.String(100), nullable=False)
@@ -54,6 +55,7 @@ class ApprovalRecord(db.Model):
             "amount": str(self.amount),
             "currency": self.currency,
             "quote_reference": self.quote_reference,
+            "payee": self.payee,
             "approved_by": self.approved_by,
             "reason": self.reason,
             "invoice_id": self.invoice_id,
@@ -80,6 +82,7 @@ class Invoice(db.Model):
     # None means the invoice did not state a total.
     amount = db.Column(db.Numeric(12, 2), nullable=True)
     currency = db.Column(db.String(3), nullable=True)
+    payee = db.Column(db.String(150), nullable=True)
 
     entered_by = db.Column(db.String(100), nullable=True)
     created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)
@@ -91,6 +94,7 @@ class Invoice(db.Model):
             "quote_reference": self.quote_reference,
             "amount": str(self.amount) if self.amount is not None else None,
             "currency": self.currency,
+            "payee": self.payee,
             "entered_by": self.entered_by,
             "created_at": iso_utc(self.created_at),
         }
@@ -131,6 +135,7 @@ class SimulatedOrder(db.Model):
 
     id = db.Column(db.String(40), primary_key=True)
     request_id = db.Column(db.String(64), unique=True, nullable=False)
+    transaction_id = db.Column(db.Integer, nullable=True)
     amount = db.Column(db.Numeric(12, 2), nullable=False)
     currency = db.Column(db.String(3), nullable=False)
     description = db.Column(db.String(200), nullable=True)
@@ -148,3 +153,12 @@ class SimulatedOrder(db.Model):
             "description": self.description,
             "status": self.status,
         }
+
+
+class DemoWorkspace(db.Model):
+    """A private set of demo cases for one browser (demo mode only)."""
+    __tablename__ = "demo_workspaces"
+
+    id = db.Column(db.Integer, primary_key=True)
+    token_hash = db.Column(db.String(64), unique=True, nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), default=utc_now, nullable=False)

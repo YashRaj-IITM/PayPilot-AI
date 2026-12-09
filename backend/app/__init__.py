@@ -63,9 +63,9 @@ def create_app(test_config=None):
         db.create_all()
         _add_missing_nullable_columns()
 
-        if app.config.get("DEMO_MODE") and not app.config.get("TESTING"):
-            from app.services.demo_seed import seed_if_empty
-            seed_if_empty()
+
+    from app.services import workspace
+    workspace.register(app)
 
     from app.services.demo_seed import register_cli
     register_cli(app)
